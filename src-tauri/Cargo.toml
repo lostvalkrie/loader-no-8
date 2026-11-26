@@ -1,6 +1,6 @@
 [package]
 name = "loader-no-8"
-version = "0.1.0"
+version = "0.2.0"
 description = "Loader №8 — Lightweight desktop media downloader and local format converter"
 authors = ["Defense Force Tech Division"]
 edition = "2021"
