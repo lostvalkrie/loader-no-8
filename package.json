@@ -1,7 +1,7 @@
 {
   "name": "loader-no-8",
   "private": true,
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "Loader \u21168 \u2014 Lightweight desktop media downloader and local format converter",
   "type": "module",
   "scripts": {
