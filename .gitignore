@@ -1,0 +1,23 @@
+# Node & Vite build artifacts
+node_modules/
+dist/
+dist-ssr/
+*.local
+
+# Rust & Tauri build artifacts
+src-tauri/target/
+src-tauri/gen/
+
+# Arch Linux makepkg build artifacts
+# Note: src/* is ignored for makepkg's $srcdir staging while keeping React frontend sources tracked
+pkg/
+src/*
+!src/*.ts
+!src/*.tsx
+!src/*.css
+!src/api/
+!src/components/
+!src/assets/
+*.pkg.tar.zst
+*.pkg.tar.xz
+*.pkg.tar.gz
