@@ -1,15 +1,26 @@
 import React, { useState } from "react";
-import { AlertTriangle, Check, Copy, RefreshCw, Terminal } from "lucide-react";
+import {
+  AlertTriangle,
+  Check,
+  Copy,
+  Download,
+  RefreshCw,
+  Terminal,
+} from "lucide-react";
 import type { DependencyStatus } from "../types";
 
 interface DependencyBannerProps {
   deps: DependencyStatus | null;
   onRecheck: () => Promise<void>;
+  onInstallYtDlp?: () => Promise<void>;
+  isUpdatingYtDlp?: boolean;
 }
 
 export const DependencyBanner: React.FC<DependencyBannerProps> = ({
   deps,
   onRecheck,
+  onInstallYtDlp,
+  isUpdatingYtDlp = false,
 }) => {
   const [copied, setCopied] = useState(false);
   const [checking, setChecking] = useState(false);
@@ -100,17 +111,39 @@ export const DependencyBanner: React.FC<DependencyBannerProps> = ({
             </div>
           </div>
 
-          <button
-            type="button"
-            onClick={handleRecheck}
-            disabled={checking}
-            className="inline-flex shrink-0 cursor-pointer items-center gap-1.5 rounded-lg border border-[#00F0B5]/50 bg-[#00F0B5]/15 px-3 py-1.5 text-xs font-semibold text-[#00F0B5] transition hover:bg-[#00F0B5]/25 disabled:opacity-50"
-          >
-            <RefreshCw
-              className={`h-3.5 w-3.5 ${checking ? "animate-spin" : ""}`}
-            />
-            <span>Re-check PATH</span>
-          </button>
+          <div className="flex shrink-0 flex-wrap items-center gap-2">
+            {deps.os === "windows" &&
+              !deps.ytDlpInstalled &&
+              onInstallYtDlp && (
+                <button
+                  type="button"
+                  onClick={onInstallYtDlp}
+                  disabled={isUpdatingYtDlp}
+                  className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg bg-[#00F0B5] px-3 py-1.5 text-xs font-bold text-[#121417] transition hover:bg-[#06BF9A] disabled:opacity-50"
+                >
+                  <Download
+                    className={`h-3.5 w-3.5 ${isUpdatingYtDlp ? "animate-pulse" : ""}`}
+                  />
+                  <span>
+                    {isUpdatingYtDlp
+                      ? "Downloading yt-dlp..."
+                      : "Download yt-dlp"}
+                  </span>
+                </button>
+              )}
+
+            <button
+              type="button"
+              onClick={handleRecheck}
+              disabled={checking}
+              className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-[#00F0B5]/50 bg-[#00F0B5]/15 px-3 py-1.5 text-xs font-semibold text-[#00F0B5] transition hover:bg-[#00F0B5]/25 disabled:opacity-50"
+            >
+              <RefreshCw
+                className={`h-3.5 w-3.5 ${checking ? "animate-spin" : ""}`}
+              />
+              <span>Re-check PATH</span>
+            </button>
+          </div>
         </div>
       </div>
     </div>

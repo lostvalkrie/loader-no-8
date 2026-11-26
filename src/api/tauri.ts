@@ -9,10 +9,15 @@ import type {
   DownloadRequest,
   LocalMediaFile,
   MediaMetadata,
+  YtDlpUpdateResult,
 } from "../types";
 
 export async function checkDependencies(): Promise<DependencyStatus> {
   return invoke<DependencyStatus>("check_dependencies");
+}
+
+export async function updateYtDlp(force = false): Promise<YtDlpUpdateResult> {
+  return invoke<YtDlpUpdateResult>("update_yt_dlp", { force });
 }
 
 export async function getSettings(): Promise<AppSettings> {

@@ -154,3 +154,12 @@ pub struct ConvertBatchResult {
     pub cancelled: bool,
     pub errors: Vec<String>,
 }
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct YtDlpUpdateResult {
+    pub status: String,
+    pub previous_version: Option<String>,
+    pub current_version: Option<String>,
+    pub message: String,
+}

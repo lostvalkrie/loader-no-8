@@ -1,12 +1,12 @@
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::OnceLock;
+use std::sync::{Arc, OnceLock};
 use tokio::process::Command;
 use tokio::sync::{Mutex, Notify};
-use tauri::{AppHandle, Manager};
+use tauri::{AppHandle, Manager, State};
 
-use crate::models::{AppSettings, DependencyStatus};
+use crate::models::{AppSettings, DependencyStatus, YtDlpUpdateResult};
 
 #[cfg(target_os = "windows")]
 pub const CREATE_NO_WINDOW: u32 = 0x08000000;
@@ -16,9 +16,15 @@ pub const CREATE_NO_WINDOW: u32 = 0x08000000;
 /// - On Unix/Linux: isolates the child into its own process group (`pgid = pid`)
 ///   so cancelling kills the entire process tree (`yt-dlp` + child `ffmpeg`).
 static RESOURCE_DIR: OnceLock<PathBuf> = OnceLock::new();
+static LOCAL_BIN_DIR: OnceLock<PathBuf> = OnceLock::new();
 
-pub fn init_resource_dir(dir: PathBuf) {
-    let _ = RESOURCE_DIR.set(dir);
+pub fn init_app_dirs(resource_dir: Option<PathBuf>, local_data_dir: Option<PathBuf>) {
+    if let Some(dir) = resource_dir {
+        let _ = RESOURCE_DIR.set(dir);
+    }
+    if let Some(dir) = local_data_dir {
+        let _ = LOCAL_BIN_DIR.set(dir.join("bin"));
+    }
 }
 
 fn clean_path(path: PathBuf) -> PathBuf {
@@ -47,9 +53,7 @@ fn binary_filename(program: &str) -> String {
     }
 }
 
-/// Resolve an external tool binary (`yt-dlp`, `ffmpeg`, `ffprobe`), preferring
-/// bundled app resources before falling back to system `PATH`.
-pub fn resolve_binary(program: &str) -> PathBuf {
+fn resolve_bundled_binary(program: &str) -> Option<PathBuf> {
     let exe_name = binary_filename(program);
     let mut base_dirs: Vec<PathBuf> = Vec::new();
 
@@ -69,9 +73,29 @@ pub fn resolve_binary(program: &str) -> PathBuf {
             base.join(&exe_name),
         ] {
             if candidate.is_file() {
-                return clean_path(candidate);
+                return Some(clean_path(candidate));
             }
         }
+    }
+
+    None
+}
+
+/// Resolve an external tool binary (`yt-dlp`, `ffmpeg`, `ffprobe`), preferring:
+/// 1. User-writable updated binary in `%LOCALAPPDATA%/.../bin` (for self-updated `yt-dlp`)
+/// 2. Bundled app resources (`.msi` package)
+/// 3. System `PATH`
+pub fn resolve_binary(program: &str) -> PathBuf {
+    let exe_name = binary_filename(program);
+    if let Some(local_bin) = LOCAL_BIN_DIR.get() {
+        let local_candidate = local_bin.join(&exe_name);
+        if local_candidate.is_file() {
+            return clean_path(local_candidate);
+        }
+    }
+
+    if let Some(bundled) = resolve_bundled_binary(program) {
+        return bundled;
     }
 
     PathBuf::from(program)
@@ -88,9 +112,8 @@ pub fn bundled_ffmpeg_dir() -> Option<PathBuf> {
     }
 }
 
-pub fn silent_command(program: &str) -> Command {
-    let resolved = resolve_binary(program);
-    let mut std_cmd = std::process::Command::new(resolved);
+pub fn silent_command_path(program_path: &Path) -> Command {
+    let mut std_cmd = std::process::Command::new(program_path);
     #[cfg(target_os = "windows")]
     {
         use std::os::windows::process::CommandExt;
@@ -102,6 +125,11 @@ pub fn silent_command(program: &str) -> Command {
         std_cmd.process_group(0);
     }
     Command::from(std_cmd)
+}
+
+pub fn silent_command(program: &str) -> Command {
+    let resolved = resolve_binary(program);
+    silent_command_path(&resolved)
 }
 
 /// Manages active child processes and cancellation triggers for downloads and conversions.
@@ -329,8 +357,8 @@ pub fn save_app_settings(app: &AppHandle, settings: &AppSettings) -> Result<(), 
     Ok(())
 }
 
-async fn check_binary_version(bin: &str, args: &[&str]) -> Option<String> {
-    let output = silent_command(bin)
+async fn check_path_version(bin_path: &Path, args: &[&str]) -> Option<String> {
+    let output = silent_command_path(bin_path)
         .args(args)
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -353,6 +381,21 @@ async fn check_binary_version(bin: &str, args: &[&str]) -> Option<String> {
     }
 }
 
+async fn check_binary_version(bin: &str, args: &[&str]) -> Option<String> {
+    let resolved = resolve_binary(bin);
+    check_path_version(&resolved, args).await
+}
+
+#[cfg_attr(not(any(target_os = "windows", test)), allow(dead_code))]
+fn parse_yt_dlp_version(version: &str) -> Option<Vec<u32>> {
+    let trimmed = version.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let parts: Option<Vec<u32>> = trimmed.split('.').map(|s| s.parse::<u32>().ok()).collect();
+    parts.filter(|p| !p.is_empty())
+}
+
 fn detect_platform_id() -> String {
     #[cfg(target_os = "linux")]
     {
@@ -366,8 +409,45 @@ fn detect_platform_id() -> String {
     std::env::consts::OS.to_string()
 }
 
+#[cfg(target_os = "windows")]
+async fn sync_bundled_yt_dlp_if_newer() {
+    let Some(local_bin) = LOCAL_BIN_DIR.get() else {
+        return;
+    };
+    let local_exe = local_bin.join("yt-dlp.exe");
+    let Some(bundled_exe) = resolve_bundled_binary("yt-dlp") else {
+        return;
+    };
+    if !local_exe.is_file() || bundled_exe == local_exe {
+        return;
+    }
+
+    let local_mtime = std::fs::metadata(&local_exe).and_then(|m| m.modified()).ok();
+    let bundled_mtime = std::fs::metadata(&bundled_exe).and_then(|m| m.modified()).ok();
+    let should_compare = match (bundled_mtime, local_mtime) {
+        (Some(b), Some(l)) => b > l,
+        _ => false,
+    };
+    if !should_compare {
+        return;
+    }
+
+    let (local_ver, bundled_ver) = tokio::join!(
+        check_path_version(&local_exe, &["--version"]),
+        check_path_version(&bundled_exe, &["--version"]),
+    );
+    if let (Some(lv), Some(bv)) = (local_ver, bundled_ver) {
+        if parse_yt_dlp_version(&bv) > parse_yt_dlp_version(&lv) {
+            let _ = std::fs::remove_file(&local_exe);
+        }
+    }
+}
+
 #[tauri::command]
 pub async fn check_dependencies() -> Result<DependencyStatus, String> {
+    #[cfg(target_os = "windows")]
+    sync_bundled_yt_dlp_if_newer().await;
+
     let (yt_dlp_ver, ffmpeg_ver, ffprobe_ver) = tokio::join!(
         check_binary_version("yt-dlp", &["--version"]),
         check_binary_version("ffmpeg", &["-version"]),
@@ -464,4 +544,216 @@ pub async fn open_folder(path: String) -> Result<(), String> {
     }
 
     Ok(())
+}
+
+#[cfg(target_os = "windows")]
+const YT_DLP_AUTO_CHECK_INTERVAL_SECS: u64 = 24 * 60 * 60;
+
+#[cfg(target_os = "windows")]
+fn yt_dlp_check_stamp_path(local_bin: &Path) -> PathBuf {
+    local_bin
+        .parent()
+        .unwrap_or(local_bin)
+        .join("yt-dlp-last-check.txt")
+}
+
+#[cfg(target_os = "windows")]
+fn now_unix_secs() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
+}
+
+#[cfg(target_os = "windows")]
+fn should_run_auto_check(stamp_path: &Path) -> bool {
+    let Ok(raw) = std::fs::read_to_string(stamp_path) else {
+        return true;
+    };
+    let Ok(last) = raw.trim().parse::<u64>() else {
+        return true;
+    };
+    now_unix_secs().saturating_sub(last) >= YT_DLP_AUTO_CHECK_INTERVAL_SECS
+}
+
+#[cfg(target_os = "windows")]
+async fn fetch_latest_yt_dlp_tag() -> Result<String, String> {
+    let output = silent_command_path(Path::new("curl.exe"))
+        .args([
+            "-sI",
+            "--max-time",
+            "12",
+            "https://github.com/yt-dlp/yt-dlp/releases/latest",
+        ])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .output()
+        .await
+        .map_err(|e| format!("Failed to check yt-dlp release via curl.exe: {e}"))?;
+
+    if !output.status.success() {
+        let err = String::from_utf8_lossy(&output.stderr);
+        return Err(format!("Unable to reach GitHub for yt-dlp update: {}", err.trim()));
+    }
+
+    let headers = String::from_utf8_lossy(&output.stdout);
+    for line in headers.lines() {
+        let trimmed = line.trim();
+        if trimmed.len() >= 9 && trimmed[..9].eq_ignore_ascii_case("location:") {
+            let url = trimmed[9..].trim();
+            if let Some(tag) = url.rsplit('/').next() {
+                let clean_tag = tag.trim();
+                if !clean_tag.is_empty() && clean_tag != "latest" {
+                    return Ok(clean_tag.to_string());
+                }
+            }
+        }
+    }
+
+    Err("Could not determine latest yt-dlp version from GitHub redirect.".to_string())
+}
+
+#[tauri::command]
+pub async fn update_yt_dlp(
+    state: State<'_, Arc<ProcessManager>>,
+    force: bool,
+) -> Result<YtDlpUpdateResult, String> {
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = (&state, force);
+        Ok(YtDlpUpdateResult {
+            status: "unsupported".to_string(),
+            previous_version: None,
+            current_version: None,
+            message: "Automatic yt-dlp self-update is enabled on Windows; use your system package manager.".to_string(),
+        })
+    }
+
+    #[cfg(target_os = "windows")]
+    {
+        let local_bin = LOCAL_BIN_DIR
+            .get()
+            .cloned()
+            .or_else(|| dirs::data_local_dir().map(|d| d.join("loader-no-8").join("bin")))
+            .ok_or_else(|| "Failed to resolve local data directory for yt-dlp.".to_string())?;
+
+        std::fs::create_dir_all(&local_bin)
+            .map_err(|e| format!("Failed to create local bin directory: {e}"))?;
+
+        let stamp_path = yt_dlp_check_stamp_path(&local_bin);
+        let current_version = check_binary_version("yt-dlp", &["--version"]).await;
+
+        if !force && current_version.is_some() && !should_run_auto_check(&stamp_path) {
+            return Ok(YtDlpUpdateResult {
+                status: "skipped".to_string(),
+                previous_version: current_version.clone(),
+                current_version,
+                message: "Recent yt-dlp check already performed.".to_string(),
+            });
+        }
+
+        if state.download_pid.lock().await.is_some() {
+            if !force {
+                return Ok(YtDlpUpdateResult {
+                    status: "skipped".to_string(),
+                    previous_version: current_version.clone(),
+                    current_version,
+                    message: "Skipped auto-update while a download is active.".to_string(),
+                });
+            }
+            return Err("Cannot update yt-dlp while a download is active. Cancel the download first.".to_string());
+        }
+
+        let latest_tag = fetch_latest_yt_dlp_tag().await?;
+        let _ = std::fs::write(&stamp_path, now_unix_secs().to_string());
+
+        if let Some(ref cur) = current_version {
+            if let (Some(latest_parts), Some(cur_parts)) = (
+                parse_yt_dlp_version(&latest_tag),
+                parse_yt_dlp_version(cur),
+            ) {
+                if latest_parts <= cur_parts {
+                    return Ok(YtDlpUpdateResult {
+                        status: "up_to_date".to_string(),
+                        previous_version: Some(cur.clone()),
+                        current_version: Some(cur.clone()),
+                        message: format!("yt-dlp {cur} is already up to date."),
+                    });
+                }
+            } else if latest_tag == *cur {
+                return Ok(YtDlpUpdateResult {
+                    status: "up_to_date".to_string(),
+                    previous_version: Some(cur.clone()),
+                    current_version: Some(cur.clone()),
+                    message: format!("yt-dlp {cur} is already up to date."),
+                });
+            }
+        }
+
+        let target_exe = local_bin.join("yt-dlp.exe");
+        let tmp_exe = local_bin.join(format!("yt-dlp.{}.tmp.exe", uuid::Uuid::new_v4()));
+
+        let dl_output = silent_command_path(Path::new("curl.exe"))
+            .args([
+                "-fL",
+                "--retry",
+                "2",
+                "--max-time",
+                "120",
+                "-o",
+                &tmp_exe.to_string_lossy(),
+                "https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp.exe",
+            ])
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .output()
+            .await
+            .map_err(|e| {
+                let _ = std::fs::remove_file(&tmp_exe);
+                format!("Failed to download yt-dlp.exe via curl.exe: {e}")
+            })?;
+
+        if !dl_output.status.success() || !tmp_exe.is_file() {
+            let _ = std::fs::remove_file(&tmp_exe);
+            let err = String::from_utf8_lossy(&dl_output.stderr);
+            return Err(format!("Failed to download yt-dlp.exe: {}", err.trim()));
+        }
+
+        let verified_ver = check_path_version(&tmp_exe, &["--version"]).await;
+        if verified_ver.is_none() {
+            let _ = std::fs::remove_file(&tmp_exe);
+            return Err("Downloaded yt-dlp.exe failed verification (--version).".to_string());
+        }
+
+        if state.download_pid.lock().await.is_some() {
+            let _ = std::fs::remove_file(&tmp_exe);
+            return Err("Download started during update; aborted yt-dlp replacement.".to_string());
+        }
+
+        let _ = std::fs::remove_file(&target_exe);
+        std::fs::rename(&tmp_exe, &target_exe).map_err(|e| {
+            let _ = std::fs::remove_file(&tmp_exe);
+            format!("Failed to install updated yt-dlp.exe: {e}")
+        })?;
+
+        let final_ver = verified_ver.unwrap_or(latest_tag);
+        Ok(YtDlpUpdateResult {
+            status: "updated".to_string(),
+            previous_version: current_version,
+            current_version: Some(final_ver.clone()),
+            message: format!("Updated yt-dlp to {final_ver}."),
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::parse_yt_dlp_version;
+
+    #[test]
+    fn compares_yt_dlp_versions() {
+        assert!(parse_yt_dlp_version("2026.11.23") > parse_yt_dlp_version("2026.11.20"));
+        assert!(parse_yt_dlp_version("2026.11.23.1") > parse_yt_dlp_version("2026.11.23"));
+        assert_eq!(parse_yt_dlp_version(""), None);
+    }
 }

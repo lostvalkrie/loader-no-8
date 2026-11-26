@@ -1,10 +1,12 @@
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
+import { RefreshCw } from "lucide-react";
 import {
   checkDependencies,
   getSettings,
   openFolder,
   pickOutputFolder,
   setOutputDir,
+  updateYtDlp,
 } from "./api/tauri";
 import { ConverterTab } from "./components/ConverterTab";
 import { DependencyBanner } from "./components/DependencyBanner";
@@ -20,11 +22,15 @@ export const App: React.FC = () => {
   const [outputDir, setOutputDirState] = useState<string>("");
   const [isDownloading, setIsDownloading] = useState(false);
   const [isConverting, setIsConverting] = useState(false);
+  const [isUpdatingYtDlp, setIsUpdatingYtDlp] = useState(false);
+  const [ytDlpUpdateNote, setYtDlpUpdateNote] = useState<string | null>(null);
+  const autoCheckTriggeredRef = useRef(false);
 
   const refreshDependencies = useCallback(async () => {
     try {
       const status = await checkDependencies();
       setDeps(status);
+      return status;
     } catch {
       const ua = navigator.userAgent.toLowerCase();
       const fallbackOs = ua.includes("linux")
@@ -32,23 +38,67 @@ export const App: React.FC = () => {
         : ua.includes("mac")
           ? "macos"
           : "windows";
-      setDeps({
+      const fallback: DependencyStatus = {
         ytDlpInstalled: false,
         ytDlpVersion: null,
         ffmpegInstalled: false,
         ffmpegVersion: null,
         ffprobeInstalled: false,
         os: fallbackOs,
-      });
+      };
+      setDeps(fallback);
+      return fallback;
     }
   }, []);
 
+  const handleUpdateYtDlp = useCallback(
+    async (force = true) => {
+      setIsUpdatingYtDlp(true);
+      if (force) {
+        setYtDlpUpdateNote("checking...");
+      }
+      try {
+        const res = await updateYtDlp(force);
+        if (res.status === "updated") {
+          await refreshDependencies();
+          setYtDlpUpdateNote(`updated → ${res.currentVersion ?? "latest"}`);
+          window.setTimeout(() => setYtDlpUpdateNote(null), 5000);
+        } else if (force && res.status === "up_to_date") {
+          setYtDlpUpdateNote("up to date");
+          window.setTimeout(() => setYtDlpUpdateNote(null), 3500);
+        } else if (!force) {
+          setYtDlpUpdateNote(null);
+        }
+      } catch (err) {
+        if (force) {
+          const msg = typeof err === "string" ? err : String(err);
+          setYtDlpUpdateNote(`update failed: ${msg}`);
+          window.setTimeout(() => setYtDlpUpdateNote(null), 6000);
+        } else {
+          setYtDlpUpdateNote(null);
+        }
+      } finally {
+        setIsUpdatingYtDlp(false);
+      }
+    },
+    [refreshDependencies],
+  );
+
   useEffect(() => {
-    refreshDependencies();
+    refreshDependencies().then((status) => {
+      if (
+        !autoCheckTriggeredRef.current &&
+        status.os === "windows" &&
+        status.ytDlpInstalled
+      ) {
+        autoCheckTriggeredRef.current = true;
+        handleUpdateYtDlp(false);
+      }
+    });
     getSettings()
       .then((s) => setOutputDirState(s.outputDir))
       .catch(() => {});
-  }, [refreshDependencies]);
+  }, [refreshDependencies, handleUpdateYtDlp]);
 
   const handlePickOutputDir = async () => {
     try {
@@ -84,7 +134,14 @@ export const App: React.FC = () => {
         isConverting={isConverting}
       />
 
-      <DependencyBanner deps={deps} onRecheck={refreshDependencies} />
+      <DependencyBanner
+        deps={deps}
+        onRecheck={async () => {
+          await refreshDependencies();
+        }}
+        onInstallYtDlp={() => handleUpdateYtDlp(true)}
+        isUpdatingYtDlp={isUpdatingYtDlp}
+      />
 
       <main className="w-full flex-1 px-4 py-4 sm:px-6 sm:py-5 lg:px-8">
         <div className={activeTab === "downloader" ? "block" : "hidden"}>
@@ -106,15 +163,36 @@ export const App: React.FC = () => {
         <div className="flex w-full flex-wrap items-center justify-between gap-2 font-mono text-[11px] text-[#94A3B8]">
           <span>LOADER №8</span>
           <div className="flex flex-wrap items-center gap-4">
-            <span>
-              yt-dlp:{" "}
-              <strong
-                className={
-                  deps?.ytDlpInstalled ? "text-[#00F0B5]" : "text-amber-300"
-                }
-              >
-                {deps?.ytDlpVersion ?? "missing"}
-              </strong>
+            <span className="inline-flex items-center gap-1.5">
+              <span>
+                yt-dlp:{" "}
+                <strong
+                  className={
+                    deps?.ytDlpInstalled ? "text-[#00F0B5]" : "text-amber-300"
+                  }
+                >
+                  {deps?.ytDlpVersion ?? "missing"}
+                </strong>
+              </span>
+              {deps?.os === "windows" && (
+                <button
+                  type="button"
+                  onClick={() => handleUpdateYtDlp(true)}
+                  disabled={isUpdatingYtDlp || isDownloading}
+                  title="Check and update yt-dlp to latest release"
+                  className="inline-flex cursor-pointer items-center gap-1 rounded border border-[#2A303C] bg-[#1A1E24] px-1.5 py-0.5 text-[10px] text-[#94A3B8] transition hover:border-[#00F0B5] hover:text-[#00F0B5] disabled:cursor-not-allowed disabled:opacity-50"
+                >
+                  <RefreshCw
+                    className={`h-2.5 w-2.5 ${isUpdatingYtDlp ? "animate-spin text-[#00F0B5]" : ""}`}
+                  />
+                  <span>{isUpdatingYtDlp ? "Updating" : "Update"}</span>
+                </button>
+              )}
+              {ytDlpUpdateNote && (
+                <span className="text-[10px] text-[#00F0B5]">
+                  ({ytDlpUpdateNote})
+                </span>
+              )}
             </span>
             <span>
               ffmpeg:{" "}

@@ -6,21 +6,23 @@ use std::sync::Arc;
 use tauri::Manager;
 use commands::converter::{cancel_conversion, probe_local_files, start_conversion};
 use commands::downloader::{cancel_download, fetch_url_metadata, start_download};
-use utils::{check_dependencies, get_settings, init_resource_dir, open_folder, set_output_dir, ProcessManager};
+use utils::{check_dependencies, get_settings, init_app_dirs, open_folder, set_output_dir, update_yt_dlp, ProcessManager};
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .setup(|app| {
-            if let Ok(resource_dir) = app.path().resource_dir() {
-                init_resource_dir(resource_dir);
-            }
+            init_app_dirs(
+                app.path().resource_dir().ok(),
+                app.path().app_local_data_dir().ok(),
+            );
             Ok(())
         })
         .manage(Arc::new(ProcessManager::new()))
         .invoke_handler(tauri::generate_handler![
             check_dependencies,
+            update_yt_dlp,
             get_settings,
             set_output_dir,
             open_folder,

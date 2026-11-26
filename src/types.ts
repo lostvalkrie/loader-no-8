@@ -7,6 +7,13 @@ export interface DependencyStatus {
   os: string;
 }
 
+export interface YtDlpUpdateResult {
+  status: "updated" | "up_to_date" | "skipped" | "unsupported" | string;
+  previousVersion: string | null;
+  currentVersion: string | null;
+  message: string;
+}
+
 export interface AppSettings {
   outputDir: string;
 }
