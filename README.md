@@ -29,7 +29,7 @@ sudo pacman -S --needed yt-dlp ffmpeg
 ### Arch Linux (Build from Source)
 
 ```bash
-git clone [https://github.com/lostvalkrie/loader-no-8.git](https://github.com/lostvalkrie/loader-no-8.git)
+git clone https://github.com/lostvalkrie/loader-no-8.git
 cd loader-no-8
 makepkg -si
 ```
@@ -40,7 +40,7 @@ makepkg -si
 2. Clone the repository and build the binary:
 
 ```bash
-git clone [https://github.com/lostvalkrie/loader-no-8.git](https://github.com/lostvalkrie/loader-no-8.git)
+git clone https://github.com/lostvalkrie/loader-no-8.git
 cd loader-no-8
 npm install
 npx tauri build --no-bundle
