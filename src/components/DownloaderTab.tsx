@@ -505,7 +505,7 @@ export const DownloaderTab: React.FC<DownloaderTabProps> = ({
                         : "border-[#2A303C] bg-[#1A1E24] group-hover:border-[#00F0B5]/60"
                     }`}
                   >
-                    {selected && <Check className="h-3 w-3 stroke-[3]" />}
+                    {selected && <Check className="h-3 w-3 stroke-3" />}
                   </span>
                 </button>
               );
@@ -552,7 +552,7 @@ export const DownloaderTab: React.FC<DownloaderTabProps> = ({
                         : "border-[#2A303C] bg-[#1A1E24] group-hover:border-[#00F0B5]/60"
                     }`}
                   >
-                    {selected && <Check className="h-3 w-3 stroke-[3]" />}
+                    {selected && <Check className="h-3 w-3 stroke-3" />}
                   </span>
                 </button>
               );
@@ -669,7 +669,7 @@ export const DownloaderTab: React.FC<DownloaderTabProps> = ({
 
             <div className="h-2.5 w-full overflow-hidden rounded-full border border-[#2A303C] bg-[#121417]">
               <div
-                className="kaiju-progress-glow h-full rounded-full bg-gradient-to-r from-[#06BF9A] to-[#00F0B5] transition-all duration-200"
+                className="kaiju-progress-glow h-full rounded-full bg-linear-to-r from-[#06BF9A] to-[#00F0B5] transition-all duration-200"
                 style={{
                   width: `${Math.min(100, Math.max(0, progress.overallPercent))}%`,
                 }}

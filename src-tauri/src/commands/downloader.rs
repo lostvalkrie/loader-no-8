@@ -398,6 +398,7 @@ async fn probe_duration_secs(file_path: &Path) -> Option<f64> {
 
 /// Forces universal H.264 (`libx264`, `yuv420p`) + AAC (`192k`) + `+faststart` MP4 transcoding
 /// so HEVC/AV1 streams inside `.mp4` containers (TikTok, YouTube, etc.) play everywhere.
+#[allow(clippy::too_many_arguments)]
 async fn transcode_to_compatible_mp4(
     app: &AppHandle,
     state: &Arc<ProcessManager>,

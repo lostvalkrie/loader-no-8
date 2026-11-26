@@ -135,6 +135,12 @@ impl ProcessManager {
     }
 }
 
+impl Default for ProcessManager {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 pub async fn kill_process_tree(pid: u32) {
     #[cfg(target_os = "windows")]
     {

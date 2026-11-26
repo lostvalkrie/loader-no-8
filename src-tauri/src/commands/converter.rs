@@ -984,8 +984,7 @@ pub async fn start_conversion(
                             speed_str = val.to_string();
                         }
                     }
-                    "progress" => {
-                        if val == "continue" {
+                    "progress" if val == "continue" => {
                             let eta = if let Some(total_dur) = item.duration_secs {
                                 if total_dur > 0.0 {
                                     current_percent =
@@ -1025,10 +1024,9 @@ pub async fn start_conversion(
                                     status: "converting".to_string(),
                                     message: format!("Encoding {target_label}..."),
                                     output_path: None,
-                                    output_size_bytes: None,
-                                },
-                            );
-                        }
+                                output_size_bytes: None,
+                            },
+                        );
                     }
                     _ => {}
                 }

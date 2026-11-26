@@ -128,7 +128,7 @@ export const Header: React.FC<HeaderProps> = ({
           <span className="text-[11px] font-medium text-[#94A3B8]">Out:</span>
           <span
             title={outputDir}
-            className="max-w-[190px] sm:max-w-[260px] lg:max-w-[340px] truncate font-mono text-xs text-[#F1F5F9]"
+            className="max-w-47.5 sm:max-w-65 lg:max-w-85 truncate font-mono text-xs text-[#F1F5F9]"
           >
             {outputDir || "Downloads"}
           </span>

@@ -525,7 +525,7 @@ export const ConverterTab: React.FC<ConverterTabProps> = ({
             </div>
             <div className="h-2 w-full overflow-hidden rounded-full bg-[#222730]">
               <div
-                className="kaiju-progress-glow h-full rounded-full bg-gradient-to-r from-[#06BF9A] to-[#00F0B5] transition-all duration-200"
+                className="kaiju-progress-glow h-full rounded-full bg-linear-to-r from-[#06BF9A] to-[#00F0B5] transition-all duration-200"
                 style={{
                   width: `${Math.min(100, Math.max(0, batchPercent))}%`,
                 }}
@@ -611,7 +611,7 @@ export const ConverterTab: React.FC<ConverterTabProps> = ({
                     )}
                     {item.status === "done" && (
                       <span className="inline-flex items-center gap-1 rounded-full border border-[#00F0B5]/50 bg-[#00F0B5]/15 px-2.5 py-0.5 font-mono text-[11px] font-bold text-[#00F0B5]">
-                        <Check className="h-3 w-3 stroke-[3]" />
+                        <Check className="h-3 w-3 stroke-3" />
                         Done
                       </span>
                     )}
