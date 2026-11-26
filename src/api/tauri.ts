@@ -27,7 +27,9 @@ export async function openFolder(path: string): Promise<void> {
   return invoke<void>("open_folder", { path });
 }
 
-export async function pickOutputFolder(currentDir?: string): Promise<string | null> {
+export async function pickOutputFolder(
+  currentDir?: string,
+): Promise<string | null> {
   const selected = await open({
     directory: true,
     multiple: false,
@@ -49,9 +51,41 @@ export async function pickLocalMediaFiles(): Promise<string[]> {
       {
         name: "Media Files",
         extensions: [
-          "mp4", "mkv", "webm", "mov", "avi", "flv", "wmv", "m4v", "ts", "gif",
-          "mp3", "wav", "flac", "ogg", "opus", "m4a", "aac", "wma",
-          "png", "jpg", "jpeg", "webp", "bmp", "tiff", "avif",
+          "mp4",
+          "mkv",
+          "webm",
+          "mov",
+          "avi",
+          "flv",
+          "wmv",
+          "m4v",
+          "ts",
+          "mpeg",
+          "mpg",
+          "3gp",
+          "vob",
+          "ogv",
+          "gif",
+          "mp3",
+          "wav",
+          "flac",
+          "ogg",
+          "opus",
+          "m4a",
+          "aac",
+          "wma",
+          "aiff",
+          "alac",
+          "ac3",
+          "png",
+          "jpg",
+          "jpeg",
+          "webp",
+          "bmp",
+          "tiff",
+          "tif",
+          "avif",
+          "ico",
         ],
       },
       {
@@ -69,7 +103,7 @@ export async function fetchUrlMetadata(url: string): Promise<MediaMetadata> {
 }
 
 export async function startDownload(
-  request: DownloadRequest
+  request: DownloadRequest,
 ): Promise<DownloadBatchResult> {
   return invoke<DownloadBatchResult>("start_download", { request });
 }
@@ -78,12 +112,14 @@ export async function cancelDownload(): Promise<void> {
   return invoke<void>("cancel_download");
 }
 
-export async function probeLocalFiles(paths: string[]): Promise<LocalMediaFile[]> {
+export async function probeLocalFiles(
+  paths: string[],
+): Promise<LocalMediaFile[]> {
   return invoke<LocalMediaFile[]>("probe_local_files", { paths });
 }
 
 export async function startConversion(
-  request: ConvertBatchRequest
+  request: ConvertBatchRequest,
 ): Promise<ConvertBatchResult> {
   return invoke<ConvertBatchResult>("start_conversion", { request });
 }
@@ -93,20 +129,27 @@ export async function cancelConversion(): Promise<void> {
 }
 
 export function formatBytes(bytes: number | null | undefined): string {
-  if (bytes === null || bytes === undefined || !Number.isFinite(bytes) || bytes < 0) {
+  if (
+    bytes === null ||
+    bytes === undefined ||
+    !Number.isFinite(bytes) ||
+    bytes < 0
+  ) {
     return "--";
   }
   if (bytes === 0) return "0 B";
   const units = ["B", "KB", "MB", "GB", "TB"];
   const idx = Math.min(
     Math.floor(Math.log(bytes) / Math.log(1024)),
-    units.length - 1
+    units.length - 1,
   );
   const value = bytes / Math.pow(1024, idx);
   return `${value >= 100 || idx === 0 ? value.toFixed(0) : value.toFixed(1)} ${units[idx]}`;
 }
 
-export function formatViewCount(views: number | null | undefined): string | null {
+export function formatViewCount(
+  views: number | null | undefined,
+): string | null {
   if (views === null || views === undefined) return null;
   if (views >= 1_000_000) return `${(views / 1_000_000).toFixed(1)}M views`;
   if (views >= 1_000) return `${(views / 1_000).toFixed(1)}K views`;

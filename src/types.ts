@@ -205,12 +205,48 @@ export const DOWNLOAD_FORMATS: DownloadFormatChip[] = [
 ];
 
 export const DEFAULT_RESOLUTIONS: ResolutionOption[] = [
-  { id: "best", label: "Best Available", height: null, fps: null, approxSizeBytes: null },
-  { id: "2160", label: "2160p (4K)", height: 2160, fps: null, approxSizeBytes: null },
-  { id: "1440", label: "1440p (2K QHD)", height: 1440, fps: null, approxSizeBytes: null },
-  { id: "1080", label: "1080p (Full HD)", height: 1080, fps: null, approxSizeBytes: null },
-  { id: "720", label: "720p (HD)", height: 720, fps: null, approxSizeBytes: null },
-  { id: "480", label: "480p (SD)", height: 480, fps: null, approxSizeBytes: null },
+  {
+    id: "best",
+    label: "Best Available",
+    height: null,
+    fps: null,
+    approxSizeBytes: null,
+  },
+  {
+    id: "2160",
+    label: "2160p (4K)",
+    height: 2160,
+    fps: null,
+    approxSizeBytes: null,
+  },
+  {
+    id: "1440",
+    label: "1440p (2K QHD)",
+    height: 1440,
+    fps: null,
+    approxSizeBytes: null,
+  },
+  {
+    id: "1080",
+    label: "1080p (Full HD)",
+    height: 1080,
+    fps: null,
+    approxSizeBytes: null,
+  },
+  {
+    id: "720",
+    label: "720p (HD)",
+    height: 720,
+    fps: null,
+    approxSizeBytes: null,
+  },
+  {
+    id: "480",
+    label: "480p (SD)",
+    height: 480,
+    fps: null,
+    approxSizeBytes: null,
+  },
 ];
 
 export interface ConverterTargetPreset {
@@ -222,23 +258,129 @@ export interface ConverterTargetPreset {
 
 export const CONVERTER_TARGETS: ConverterTargetPreset[] = [
   // Video
-  { id: "mp4_h264", label: "MP4 (H.264)", detail: "Universal AVC + AAC", category: "video" },
-  { id: "mp4_hevc", label: "MP4 (H.265 / HEVC)", detail: "High compression HEVC", category: "video" },
-  { id: "webm_vp9", label: "WEBM (VP9)", detail: "Web VP9 + Opus", category: "video" },
+  {
+    id: "mp4_h264",
+    label: "MP4 (H.264)",
+    detail: "Universal AVC + AAC",
+    category: "video",
+  },
+  {
+    id: "mp4_hevc",
+    label: "MP4 (H.265 / HEVC)",
+    detail: "High compression HEVC",
+    category: "video",
+  },
+  {
+    id: "mp4_av1",
+    label: "MP4 (AV1)",
+    detail: "Next-gen SVT-AV1 + AAC",
+    category: "video",
+  },
+  {
+    id: "webm_vp9",
+    label: "WEBM (VP9)",
+    detail: "Web VP9 + Opus",
+    category: "video",
+  },
+  {
+    id: "webm_av1",
+    label: "WEBM (AV1)",
+    detail: "Web SVT-AV1 + Opus",
+    category: "video",
+  },
   { id: "mkv", label: "MKV", detail: "Matroska container", category: "video" },
-  { id: "mov", label: "MOV", detail: "QuickTime compatible", category: "video" },
-  { id: "gif", label: "GIF", detail: "256-color palette optimized", category: "video" },
+  {
+    id: "mov",
+    label: "MOV",
+    detail: "QuickTime compatible",
+    category: "video",
+  },
+  {
+    id: "mov_prores",
+    label: "MOV (ProRes)",
+    detail: "Editing intermediate",
+    category: "video",
+  },
+  { id: "avi", label: "AVI", detail: "Legacy Xvid + MP3", category: "video" },
+  {
+    id: "ts",
+    label: "MPEG-TS",
+    detail: "Transport stream H.264",
+    category: "video",
+  },
+  {
+    id: "gif",
+    label: "GIF",
+    detail: "256-color palette optimized",
+    category: "video",
+  },
+  {
+    id: "webp_anim",
+    label: "Animated WEBP",
+    detail: "Smooth looped animation",
+    category: "video",
+  },
   // Audio
-  { id: "mp3_320", label: "MP3 (320k)", detail: "CBR 320 kbps", category: "audio" },
-  { id: "mp3_192", label: "MP3 (192k)", detail: "Balanced 192 kbps", category: "audio" },
+  {
+    id: "mp3_320",
+    label: "MP3 (320k)",
+    detail: "CBR 320 kbps",
+    category: "audio",
+  },
+  {
+    id: "mp3_192",
+    label: "MP3 (192k)",
+    detail: "Balanced 192 kbps",
+    category: "audio",
+  },
+  {
+    id: "opus",
+    label: "OPUS",
+    detail: "High-efficiency Opus",
+    category: "audio",
+  },
+  { id: "aac", label: "AAC", detail: "ADTS AAC stream", category: "audio" },
+  { id: "m4a", label: "M4A", detail: "AAC audio container", category: "audio" },
+  {
+    id: "alac",
+    label: "ALAC",
+    detail: "Apple Lossless M4A",
+    category: "audio",
+  },
   { id: "flac", label: "FLAC", detail: "Lossless archival", category: "audio" },
   { id: "wav", label: "WAV", detail: "Uncompressed PCM", category: "audio" },
+  {
+    id: "aiff",
+    label: "AIFF",
+    detail: "Studio uncompressed PCM",
+    category: "audio",
+  },
   { id: "ogg", label: "OGG", detail: "Vorbis audio", category: "audio" },
-  { id: "m4a", label: "M4A", detail: "AAC audio container", category: "audio" },
+  { id: "ac3", label: "AC3", detail: "Dolby Digital audio", category: "audio" },
+  { id: "wma", label: "WMA", detail: "Windows Media Audio", category: "audio" },
   // Image
   { id: "webp", label: "WEBP", detail: "Modern web image", category: "image" },
+  {
+    id: "avif",
+    label: "AVIF",
+    detail: "Next-gen compact image",
+    category: "image",
+  },
   { id: "png", label: "PNG", detail: "Lossless raster", category: "image" },
   { id: "jpg", label: "JPG", detail: "Compact photo", category: "image" },
+  { id: "bmp", label: "BMP", detail: "Uncompressed bitmap", category: "image" },
+  {
+    id: "tiff",
+    label: "TIFF",
+    detail: "Archival / print raster",
+    category: "image",
+  },
+  {
+    id: "ico",
+    label: "ICO",
+    detail: "Windows icon (≤256px)",
+    category: "image",
+  },
 ];
 
 export interface QualityPresetOption {
@@ -248,8 +390,16 @@ export interface QualityPresetOption {
 }
 
 export const QUALITY_PRESETS: QualityPresetOption[] = [
-  { id: "original", label: "Original Quality", hint: "Lossless / Near-lossless" },
+  {
+    id: "original",
+    label: "Original Quality",
+    hint: "Lossless / Near-lossless",
+  },
   { id: "high", label: "High", hint: "CRF 19 · Crisp detail" },
   { id: "medium", label: "Medium", hint: "CRF 23 · Balanced" },
-  { id: "compact", label: "Discord/Telegram Compact", hint: "≤720p · Fast share" },
+  {
+    id: "compact",
+    label: "Discord/Telegram Compact",
+    hint: "≤720p · Fast share",
+  },
 ];

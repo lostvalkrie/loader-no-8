@@ -19,11 +19,10 @@ use crate::utils::{
 fn classify_extension(ext: &str) -> &'static str {
     match ext.to_lowercase().as_str() {
         "mp4" | "mkv" | "webm" | "mov" | "avi" | "flv" | "wmv" | "m4v" | "ts" | "gif" | "mpeg"
-        | "mpg" | "3gp" => "video",
-        "mp3" | "wav" | "flac" | "ogg" | "opus" | "m4a" | "aac" | "wma" | "aiff" | "alac" => {
-            "audio"
-        }
-        "png" | "jpg" | "jpeg" | "webp" | "bmp" | "tiff" | "avif" => "image",
+        | "mpg" | "3gp" | "vob" | "ogv" => "video",
+        "mp3" | "wav" | "flac" | "ogg" | "opus" | "m4a" | "aac" | "wma" | "aiff" | "alac"
+        | "ac3" => "audio",
+        "png" | "jpg" | "jpeg" | "webp" | "bmp" | "tiff" | "tif" | "avif" | "ico" => "image",
         _ => "video",
     }
 }
@@ -33,19 +32,35 @@ fn target_preset_info(target_format: &str) -> (&'static str, &'static str, &'sta
     match target_format {
         "mp4_h264" => ("mp4", "MP4 (H.264)", "h264"),
         "mp4_hevc" => ("mp4", "MP4 (H.265 / HEVC)", "hevc"),
+        "mp4_av1" => ("mp4", "MP4 (AV1)", "av1"),
         "webm_vp9" => ("webm", "WEBM (VP9)", "vp9"),
+        "webm_av1" => ("webm", "WEBM (AV1)", "av1"),
         "mkv" => ("mkv", "MKV", "mkv"),
         "mov" => ("mov", "MOV", "mov"),
+        "mov_prores" => ("mov", "MOV (ProRes)", "prores"),
+        "avi" => ("avi", "AVI", "avi"),
+        "ts" => ("ts", "MPEG-TS", "ts"),
         "gif" => ("gif", "GIF (Optimized)", "gif"),
+        "webp_anim" => ("webp", "Animated WEBP", "anim"),
         "mp3_320" => ("mp3", "MP3 (320k)", "320k"),
         "mp3_192" => ("mp3", "MP3 (192k)", "192k"),
+        "opus" => ("opus", "OPUS", "opus"),
+        "aac" => ("aac", "AAC", "aac"),
+        "m4a" => ("m4a", "M4A", "m4a"),
+        "alac" => ("m4a", "ALAC", "alac"),
         "flac" => ("flac", "FLAC", "flac"),
         "wav" => ("wav", "WAV", "wav"),
+        "aiff" => ("aiff", "AIFF", "aiff"),
         "ogg" => ("ogg", "OGG", "ogg"),
-        "m4a" => ("m4a", "M4A", "m4a"),
+        "ac3" => ("ac3", "AC3", "ac3"),
+        "wma" => ("wma", "WMA", "wma"),
         "webp" => ("webp", "WEBP", "webp"),
+        "avif" => ("avif", "AVIF", "avif"),
         "png" => ("png", "PNG", "png"),
         "jpg" => ("jpg", "JPG", "jpg"),
+        "bmp" => ("bmp", "BMP", "bmp"),
+        "tiff" => ("tiff", "TIFF", "tiff"),
+        "ico" => ("ico", "ICO", "ico"),
         _ => ("mp4", "MP4", "conv"),
     }
 }
@@ -501,6 +516,242 @@ fn build_ffmpeg_conversion_args(
             }
             args.extend(["-f".into(), "image2".into()]);
         }
+        "mp4_av1" => {
+            let (crf, preset) = match quality_preset {
+                "original" => ("22", "6"),
+                "high" => ("26", "6"),
+                "medium" => ("32", "7"),
+                "compact" => ("38", "8"),
+                _ => ("28", "6"),
+            };
+            args.extend([
+                "-vf".into(),
+                even_scale.into(),
+                "-c:v".into(),
+                "libsvtav1".into(),
+                "-preset".into(),
+                preset.into(),
+                "-crf".into(),
+                crf.into(),
+                "-pix_fmt".into(),
+                "yuv420p".into(),
+                "-c:a".into(),
+                "aac".into(),
+                "-b:a".into(),
+                audio_br.into(),
+                "-movflags".into(),
+                "+faststart".into(),
+                "-f".into(),
+                "mp4".into(),
+            ]);
+        }
+        "webm_av1" => {
+            let (crf, preset) = match quality_preset {
+                "original" => ("22", "6"),
+                "high" => ("26", "6"),
+                "medium" => ("32", "7"),
+                "compact" => ("38", "8"),
+                _ => ("28", "6"),
+            };
+            args.extend([
+                "-vf".into(),
+                even_scale.into(),
+                "-c:v".into(),
+                "libsvtav1".into(),
+                "-preset".into(),
+                preset.into(),
+                "-crf".into(),
+                crf.into(),
+                "-pix_fmt".into(),
+                "yuv420p".into(),
+                "-c:a".into(),
+                "libopus".into(),
+                "-b:a".into(),
+                audio_br.into(),
+                "-f".into(),
+                "webm".into(),
+            ]);
+        }
+        "mov_prores" => {
+            let profile = match quality_preset {
+                "original" | "high" => "3",
+                "medium" => "2",
+                "compact" => "1",
+                _ => "2",
+            };
+            args.extend([
+                "-vf".into(),
+                even_scale.into(),
+                "-c:v".into(),
+                "prores_ks".into(),
+                "-profile:v".into(),
+                profile.into(),
+                "-vendor".into(),
+                "apl0".into(),
+                "-pix_fmt".into(),
+                "yuv422p10le".into(),
+                "-c:a".into(),
+                "pcm_s16le".into(),
+                "-f".into(),
+                "mov".into(),
+            ]);
+        }
+        "avi" => {
+            let qv = match quality_preset {
+                "original" => "2",
+                "high" => "4",
+                "medium" => "6",
+                "compact" => "9",
+                _ => "4",
+            };
+            args.extend([
+                "-vf".into(),
+                even_scale.into(),
+                "-c:v".into(),
+                "mpeg4".into(),
+                "-vtag".into(),
+                "XVID".into(),
+                "-q:v".into(),
+                qv.into(),
+                "-c:a".into(),
+                "libmp3lame".into(),
+                "-b:a".into(),
+                audio_br.into(),
+                "-f".into(),
+                "avi".into(),
+            ]);
+        }
+        "ts" => {
+            let (crf, preset) = match quality_preset {
+                "original" => ("18", "fast"),
+                "high" => ("20", "fast"),
+                "medium" => ("23", "fast"),
+                "compact" => ("28", "faster"),
+                _ => ("20", "fast"),
+            };
+            args.extend([
+                "-vf".into(),
+                even_scale.into(),
+                "-c:v".into(),
+                "libx264".into(),
+                "-preset".into(),
+                preset.into(),
+                "-crf".into(),
+                crf.into(),
+                "-pix_fmt".into(),
+                "yuv420p".into(),
+                "-c:a".into(),
+                "aac".into(),
+                "-b:a".into(),
+                audio_br.into(),
+                "-f".into(),
+                "mpegts".into(),
+            ]);
+        }
+        "webp_anim" => {
+            let vf = match quality_preset {
+                "original" | "high" => "fps=15,scale='min(720,iw)':-2",
+                "medium" => "fps=12,scale='min(540,iw)':-2",
+                "compact" => "fps=10,scale='min(400,iw)':-2",
+                _ => "fps=12,scale='min(600,iw)':-2",
+            };
+            args.extend([
+                "-vf".into(),
+                vf.into(),
+                "-c:v".into(),
+                "libwebp_anim".into(),
+                "-loop".into(),
+                "0".into(),
+            ]);
+            if quality_preset == "original" {
+                args.extend(["-lossless".into(), "1".into()]);
+            } else {
+                let q = match quality_preset {
+                    "high" => "85",
+                    "medium" => "75",
+                    "compact" => "60",
+                    _ => "80",
+                };
+                args.extend(["-quality".into(), q.into()]);
+            }
+            args.extend(["-f".into(), "webp".into()]);
+        }
+        "opus" => {
+            let br = match quality_preset {
+                "original" => "256k",
+                "high" => "192k",
+                "medium" => "128k",
+                "compact" => "96k",
+                _ => "160k",
+            };
+            args.extend([
+                "-vn".into(),
+                "-c:a".into(),
+                "libopus".into(),
+                "-b:a".into(),
+                br.into(),
+                "-f".into(),
+                "opus".into(),
+            ]);
+        }
+        "aac" => {
+            args.extend([
+                "-vn".into(),
+                "-c:a".into(),
+                "aac".into(),
+                "-b:a".into(),
+                audio_br.into(),
+                "-f".into(),
+                "adts".into(),
+            ]);
+        }
+        "alac" => {
+            args.extend([
+                "-vn".into(),
+                "-c:a".into(),
+                "alac".into(),
+                "-f".into(),
+                "ipod".into(),
+            ]);
+        }
+        "aiff" => {
+            args.extend([
+                "-vn".into(),
+                "-c:a".into(),
+                "pcm_s16be".into(),
+                "-f".into(),
+                "aiff".into(),
+            ]);
+        }
+        "ac3" => {
+            let br = match quality_preset {
+                "original" => "448k",
+                "high" => "384k",
+                "medium" => "256k",
+                "compact" => "192k",
+                _ => "384k",
+            };
+            args.extend([
+                "-vn".into(),
+                "-c:a".into(),
+                "ac3".into(),
+                "-b:a".into(),
+                br.into(),
+                "-f".into(),
+                "ac3".into(),
+            ]);
+        }
+        "wma" => {
+            args.extend([
+                "-vn".into(),
+                "-c:a".into(),
+                "wmav2".into(),
+                "-b:a".into(),
+                audio_br.into(),
+                "-f".into(),
+                "asf".into(),
+            ]);
+        }
         "jpg" => {
             let qv = match quality_preset {
                 "original" => "2",
@@ -516,6 +767,71 @@ fn build_ffmpeg_conversion_args(
                 qv.into(),
                 "-f".into(),
                 "image2".into(),
+            ]);
+        }
+        "avif" => {
+            let crf = match quality_preset {
+                "original" => "18",
+                "high" => "24",
+                "medium" => "30",
+                "compact" => "38",
+                _ => "24",
+            };
+            let vf = if quality_preset == "compact" {
+                "scale='min(1600,iw)':-2"
+            } else {
+                "scale=trunc(iw/2)*2:trunc(ih/2)*2"
+            };
+            args.extend([
+                "-frames:v".into(),
+                "1".into(),
+                "-vf".into(),
+                vf.into(),
+                "-c:v".into(),
+                "libsvtav1".into(),
+                "-preset".into(),
+                "6".into(),
+                "-crf".into(),
+                crf.into(),
+                "-pix_fmt".into(),
+                "yuv420p".into(),
+                "-f".into(),
+                "avif".into(),
+            ]);
+        }
+        "bmp" => {
+            args.extend(["-frames:v".into(), "1".into(), "-c:v".into(), "bmp".into()]);
+            if quality_preset == "compact" {
+                args.extend(["-vf".into(), "scale='min(1600,iw)':-1".into()]);
+            }
+            args.extend(["-f".into(), "image2".into()]);
+        }
+        "tiff" => {
+            args.extend([
+                "-frames:v".into(),
+                "1".into(),
+                "-c:v".into(),
+                "tiff".into(),
+                "-compression_algo".into(),
+                "lzw".into(),
+            ]);
+            if quality_preset == "compact" {
+                args.extend(["-vf".into(), "scale='min(1600,iw)':-1".into()]);
+            }
+            args.extend(["-f".into(), "image2".into()]);
+        }
+        "ico" => {
+            args.extend([
+                "-frames:v".into(),
+                "1".into(),
+                "-vf".into(),
+                "scale='min(256,iw)':'min(256,ih)':force_original_aspect_ratio=decrease".into(),
+                "-pix_fmt".into(),
+                "rgba".into(),
+                "-c:v".into(),
+                "png".into(),
+                "-f".into(),
+                "ico".into(),
             ]);
         }
         _ => {}
