@@ -1,14 +1,32 @@
 # Loader №8 (`loader-no-8`)
 
-> **Disclaimer:** This application was created entirely using AI. If something doesn't work as expected or breaks, it will need manual tweaking and further refinement.
+> **Disclaimer:** This application was created using AI and refined with contributors. If something doesn't work as expected or breaks, PRs and issues are welcome.
 
-A lightweight desktop media downloader and local format converter built with **Tauri v2 (Rust)** + **React**.
+A lightweight desktop media downloader and local format converter built with **Tauri v2 (Rust)** + **React** + **Tailwind CSS v4**.
 
 ---
 
-## Prerequisites
+## Installation & Download
 
-Install `yt-dlp` and `ffmpeg` so they are available in your system `PATH`:
+### Windows (Pre-built `.msi`)
+
+Download the latest standalone `.msi` installer from [Releases](https://github.com/lostvalkrie/loader-no-8/releases).
+
+> **Note:** The pre-built Windows MSI already includes bundled `yt-dlp` and `ffmpeg` binaries — no extra dependencies or PATH setup required.
+
+### Arch Linux (Build from Source)
+
+```bash
+git clone https://github.com/lostvalkrie/loader-no-8.git
+cd loader-no-8
+makepkg -si
+```
+
+---
+
+## Development Prerequisites
+
+If you build from source without bundled binaries, install `yt-dlp` and `ffmpeg` in your system `PATH`:
 
 ### Windows
 
@@ -24,26 +42,15 @@ sudo pacman -S --needed yt-dlp ffmpeg
 
 ---
 
-## Installation
+## Manual Build from Source
 
-### Arch Linux (Build from Source)
-
-```bash
-git clone https://github.com/lostvalkrie/loader-no-8.git
-cd loader-no-8
-makepkg -si
-```
-
-### Windows (Build Standalone `.exe`)
-
-1. Install **Node.js**, **Rust**, and **WebView2**.
-2. Clone the repository and build the binary:
+1. Install **Node.js** (v20+), **Rust**, and system build tools (or **WebView2** on Windows).
+2. Clone repository and run:
 
 ```bash
 git clone https://github.com/lostvalkrie/loader-no-8.git
 cd loader-no-8
 npm install
-npx tauri build --no-bundle
+npm run build
+npx tauri build
 ```
-
-3. Run the compiled executable from `src-tauri/target/release/loader-no-8.exe`.
