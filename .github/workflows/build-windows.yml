@@ -1,0 +1,105 @@
+name: Build Windows MSI
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows-msi:
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+
+      - name: Setup Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Rust dependencies
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+
+      - name: Install npm dependencies
+        run: npm ci
+
+      - name: Download yt-dlp and FFmpeg for Windows
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $binDir = "src-tauri/resources/bin"
+          New-Item -ItemType Directory -Force -Path $binDir | Out-Null
+
+          Write-Host "Downloading yt-dlp.exe..."
+          Invoke-WebRequest -UseBasicParsing `
+            -Uri "https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp.exe" `
+            -OutFile "$binDir/yt-dlp.exe"
+
+          Write-Host "Downloading FFmpeg (win64 GPL static)..."
+          $ffmpegZip = "$env:RUNNER_TEMP/ffmpeg-win64.zip"
+          $ffmpegExtract = "$env:RUNNER_TEMP/ffmpeg-extract"
+          Invoke-WebRequest -UseBasicParsing `
+            -Uri "https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-win64-gpl.zip" `
+            -OutFile $ffmpegZip
+
+          Expand-Archive -Path $ffmpegZip -DestinationPath $ffmpegExtract -Force
+          $ffmpegExe = Get-ChildItem -Path $ffmpegExtract -Recurse -Filter "ffmpeg.exe" | Select-Object -First 1
+          $ffprobeExe = Get-ChildItem -Path $ffmpegExtract -Recurse -Filter "ffprobe.exe" | Select-Object -First 1
+
+          if (-not $ffmpegExe -or -not $ffprobeExe) {
+            throw "Failed to locate ffmpeg.exe or ffprobe.exe inside downloaded archive."
+          }
+
+          Copy-Item $ffmpegExe.FullName "$binDir/ffmpeg.exe" -Force
+          Copy-Item $ffprobeExe.FullName "$binDir/ffprobe.exe" -Force
+
+          Remove-Item $ffmpegZip -Force -ErrorAction SilentlyContinue
+          Remove-Item $ffmpegExtract -Recurse -Force -ErrorAction SilentlyContinue
+
+          Get-ChildItem $binDir | Format-Table Name, Length
+
+      - name: Generate CI bundle resource config
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          @'
+          {
+            "bundle": {
+              "resources": {
+                "resources/bin/yt-dlp.exe": "bin/yt-dlp.exe",
+                "resources/bin/ffmpeg.exe": "bin/ffmpeg.exe",
+                "resources/bin/ffprobe.exe": "bin/ffprobe.exe"
+              }
+            }
+          }
+          '@ | Set-Content -Path "src-tauri/tauri.ci-windows.conf.json" -Encoding utf8
+
+      - name: Build Windows MSI installer
+        run: npx tauri build --bundles msi --config src-tauri/tauri.ci-windows.conf.json --ci
+
+      - name: Upload MSI artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Loader-No-8-Windows-MSI
+          path: src-tauri/target/release/bundle/msi/*.msi
+          if-no-files-found: error
+
+      - name: Attach MSI to GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: src-tauri/target/release/bundle/msi/*.msi
+          generate_release_notes: true
