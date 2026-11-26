@@ -23,3 +23,7 @@ src/*
 *.pkg.tar.gz
 
 skills/
+
+# Windows CI bundled binaries & generated config
+src-tauri/resources/
+src-tauri/tauri.ci-*.conf.json

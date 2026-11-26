@@ -21,6 +21,17 @@ pub fn init_resource_dir(dir: PathBuf) {
     let _ = RESOURCE_DIR.set(dir);
 }
 
+fn clean_path(path: PathBuf) -> PathBuf {
+    #[cfg(target_os = "windows")]
+    {
+        let raw = path.to_string_lossy();
+        if let Some(stripped) = raw.strip_prefix(r"\\?\") {
+            return PathBuf::from(stripped);
+        }
+    }
+    path
+}
+
 fn binary_filename(program: &str) -> String {
     #[cfg(target_os = "windows")]
     {
@@ -58,7 +69,7 @@ pub fn resolve_binary(program: &str) -> PathBuf {
             base.join(&exe_name),
         ] {
             if candidate.is_file() {
-                return candidate;
+                return clean_path(candidate);
             }
         }
     }
