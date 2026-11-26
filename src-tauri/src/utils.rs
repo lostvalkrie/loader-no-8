@@ -1,6 +1,7 @@
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::OnceLock;
 use tokio::process::Command;
 use tokio::sync::{Mutex, Notify};
 use tauri::{AppHandle, Manager};
@@ -14,8 +15,71 @@ pub const CREATE_NO_WINDOW: u32 = 0x08000000;
 /// - On Windows: sets `CREATE_NO_WINDOW` so console windows never pop up.
 /// - On Unix/Linux: isolates the child into its own process group (`pgid = pid`)
 ///   so cancelling kills the entire process tree (`yt-dlp` + child `ffmpeg`).
+static RESOURCE_DIR: OnceLock<PathBuf> = OnceLock::new();
+
+pub fn init_resource_dir(dir: PathBuf) {
+    let _ = RESOURCE_DIR.set(dir);
+}
+
+fn binary_filename(program: &str) -> String {
+    #[cfg(target_os = "windows")]
+    {
+        if program.ends_with(".exe") {
+            program.to_string()
+        } else {
+            format!("{program}.exe")
+        }
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        program.to_string()
+    }
+}
+
+/// Resolve an external tool binary (`yt-dlp`, `ffmpeg`, `ffprobe`), preferring
+/// bundled app resources before falling back to system `PATH`.
+pub fn resolve_binary(program: &str) -> PathBuf {
+    let exe_name = binary_filename(program);
+    let mut base_dirs: Vec<PathBuf> = Vec::new();
+
+    if let Some(res_dir) = RESOURCE_DIR.get() {
+        base_dirs.push(res_dir.clone());
+    }
+    if let Ok(current_exe) = std::env::current_exe() {
+        if let Some(parent) = current_exe.parent() {
+            base_dirs.push(parent.to_path_buf());
+        }
+    }
+
+    for base in base_dirs {
+        for candidate in [
+            base.join("bin").join(&exe_name),
+            base.join("resources").join("bin").join(&exe_name),
+            base.join(&exe_name),
+        ] {
+            if candidate.is_file() {
+                return candidate;
+            }
+        }
+    }
+
+    PathBuf::from(program)
+}
+
+/// Returns the parent directory of bundled `ffmpeg` if resolved from app resources.
+pub fn bundled_ffmpeg_dir() -> Option<PathBuf> {
+    let resolved = resolve_binary("ffmpeg");
+    let parent = resolved.parent()?;
+    if parent.as_os_str().is_empty() {
+        None
+    } else {
+        Some(parent.to_path_buf())
+    }
+}
+
 pub fn silent_command(program: &str) -> Command {
-    let mut std_cmd = std::process::Command::new(program);
+    let resolved = resolve_binary(program);
+    let mut std_cmd = std::process::Command::new(resolved);
     #[cfg(target_os = "windows")]
     {
         use std::os::windows::process::CommandExt;

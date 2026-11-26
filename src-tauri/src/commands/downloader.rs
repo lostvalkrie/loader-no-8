@@ -14,8 +14,8 @@ use crate::models::{
     SavedFileRecord,
 };
 use crate::utils::{
-    create_staging_dir, format_duration, format_eta_seconds, resolve_unique_output_path,
-    silent_command, ProcessManager,
+    bundled_ffmpeg_dir, create_staging_dir, format_duration, format_eta_seconds,
+    resolve_unique_output_path, silent_command, ProcessManager,
 };
 
 pub fn format_display_label(format_id: &str) -> &'static str {
@@ -247,6 +247,11 @@ fn build_yt_dlp_args(
     #[cfg(target_os = "windows")]
     {
         args.push("--windows-filenames".into());
+    }
+
+    if let Some(ffmpeg_dir) = bundled_ffmpeg_dir() {
+        args.push("--ffmpeg-location".into());
+        args.push(ffmpeg_dir.to_string_lossy().to_string());
     }
 
     let parsed_height = resolution.parse::<u32>().ok();
