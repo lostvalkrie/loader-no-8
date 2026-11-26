@@ -15,8 +15,8 @@
         "title": "Loader №8",
         "width": 1060,
         "height": 780,
-        "minWidth": 820,
-        "minHeight": 620,
+        "minWidth": 640,
+        "minHeight": 520,
         "resizable": true,
         "backgroundColor": "#121417",
         "dragDropEnabled": true

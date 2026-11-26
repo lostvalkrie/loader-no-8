@@ -236,7 +236,7 @@ export const DownloaderTab: React.FC<DownloaderTabProps> = ({
     <div className="space-y-4">
       {/* 1. URL Input Card */}
       <section className="rounded-xl border border-[#2A303C] bg-[#1A1E24] p-4 transition-colors hover:border-[#2A303C]">
-        <div className="mb-2.5 flex items-center justify-between">
+        <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2">
           <label
             htmlFor="media-url-input"
             className="text-xs font-semibold uppercase tracking-wider text-[#94A3B8]"
@@ -249,7 +249,7 @@ export const DownloaderTab: React.FC<DownloaderTabProps> = ({
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          <div className="relative flex-1 min-w-[260px]">
+          <div className="relative min-w-0 flex-1 basis-64">
             <Globe className="pointer-events-none absolute top-1/2 left-3.5 h-4 w-4 -translate-y-1/2 text-[#94A3B8]" />
             <input
               id="media-url-input"
@@ -472,7 +472,7 @@ export const DownloaderTab: React.FC<DownloaderTabProps> = ({
             <Film className="h-3.5 w-3.5 text-[#00F0B5]" />
             <span>Video Containers</span>
           </div>
-          <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+          <div className="grid grid-cols-[repeat(auto-fit,minmax(190px,1fr))] gap-2">
             {videoFormats.map((fmt) => {
               const selected = selectedFormats.includes(fmt.id);
               return (
@@ -519,7 +519,7 @@ export const DownloaderTab: React.FC<DownloaderTabProps> = ({
             <Music className="h-3.5 w-3.5 text-[#00F0B5]" />
             <span>Audio Extractions</span>
           </div>
-          <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-5">
+          <div className="grid grid-cols-[repeat(auto-fit,minmax(180px,1fr))] gap-2">
             {audioFormats.map((fmt) => {
               const selected = selectedFormats.includes(fmt.id);
               return (
@@ -644,7 +644,7 @@ export const DownloaderTab: React.FC<DownloaderTabProps> = ({
                 )}
               </div>
 
-              <div className="flex items-center gap-4 font-mono text-xs">
+              <div className="flex flex-wrap items-center gap-x-4 gap-y-1 font-mono text-xs">
                 {progress.downloadedBytes !== null && (
                   <span className="text-[#94A3B8]">
                     {formatBytes(progress.downloadedBytes)}

@@ -34,7 +34,7 @@ export const Header: React.FC<HeaderProps> = ({
 
   return (
     <header className="sticky top-0 z-20 border-b border-[#2A303C] bg-[#121417]/95 backdrop-blur-md">
-      <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-3 px-5 py-3">
+      <div className="flex w-full flex-wrap items-center justify-between gap-3 px-4 py-3 sm:px-6 lg:px-8">
         {/* Brand Identity + Unit Status */}
         <div className="flex items-center gap-3">
           <img
@@ -55,8 +55,8 @@ export const Header: React.FC<HeaderProps> = ({
                   deps === null
                     ? "border-[#2A303C] bg-[#1A1E24] text-[#94A3B8]"
                     : coreReady
-                    ? "border-[#00F0B5]/35 bg-[#00F0B5]/10 text-[#00F0B5]"
-                    : "border-amber-500/40 bg-amber-500/10 text-amber-300"
+                      ? "border-[#00F0B5]/35 bg-[#00F0B5]/10 text-[#00F0B5]"
+                      : "border-amber-500/40 bg-amber-500/10 text-amber-300"
                 }`}
               >
                 {coreReady ? (
@@ -81,7 +81,7 @@ export const Header: React.FC<HeaderProps> = ({
         </div>
 
         {/* Navigation Tabs */}
-        <nav className="flex items-center rounded-xl border border-[#2A303C] bg-[#1A1E24] p-1">
+        <nav className="flex flex-wrap items-center rounded-xl border border-[#2A303C] bg-[#1A1E24] p-1">
           <button
             type="button"
             onClick={() => onSelectTab("downloader")}
@@ -124,11 +124,11 @@ export const Header: React.FC<HeaderProps> = ({
         </nav>
 
         {/* Output Folder Tactical Bar */}
-        <div className="flex items-center gap-1.5 rounded-xl border border-[#2A303C] bg-[#1A1E24] px-2.5 py-1.5">
+        <div className="flex min-w-0 max-w-full flex-wrap items-center gap-1.5 rounded-xl border border-[#2A303C] bg-[#1A1E24] px-2.5 py-1.5">
           <span className="text-[11px] font-medium text-[#94A3B8]">Out:</span>
           <span
             title={outputDir}
-            className="max-w-[190px] truncate font-mono text-xs text-[#F1F5F9]"
+            className="max-w-[190px] sm:max-w-[260px] lg:max-w-[340px] truncate font-mono text-xs text-[#F1F5F9]"
           >
             {outputDir || "Downloads"}
           </span>

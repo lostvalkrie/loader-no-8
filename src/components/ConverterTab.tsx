@@ -354,7 +354,7 @@ export const ConverterTab: React.FC<ConverterTabProps> = ({
           </div>
 
           {/* Category Switcher */}
-          <div className="flex items-center rounded-lg border border-[#2A303C] bg-[#121417] p-0.5">
+          <div className="flex flex-wrap items-center rounded-lg border border-[#2A303C] bg-[#121417] p-0.5">
             {(["video", "audio", "image"] as const).map((cat) => (
               <button
                 key={cat}
@@ -373,7 +373,7 @@ export const ConverterTab: React.FC<ConverterTabProps> = ({
         </div>
 
         {/* Target Format Pills */}
-        <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-6">
+        <div className="grid grid-cols-[repeat(auto-fill,minmax(165px,1fr))] gap-2">
           {visibleTargets.map((preset) => {
             const active = targetFormat === preset.id;
             return (
@@ -410,7 +410,7 @@ export const ConverterTab: React.FC<ConverterTabProps> = ({
           <div className="mb-2 text-[11px] font-semibold uppercase tracking-wider text-[#94A3B8]">
             Quality / Compression Profile
           </div>
-          <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+          <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-4">
             {QUALITY_PRESETS.map((q) => {
               const active = qualityPreset === q.id;
               return (

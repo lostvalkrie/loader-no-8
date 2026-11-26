@@ -86,7 +86,7 @@ export const App: React.FC = () => {
 
       <DependencyBanner deps={deps} onRecheck={refreshDependencies} />
 
-      <main className="mx-auto w-full max-w-6xl flex-1 px-5 py-5">
+      <main className="w-full flex-1 px-4 py-4 sm:px-6 sm:py-5 lg:px-8">
         <div className={activeTab === "downloader" ? "block" : "hidden"}>
           <DownloaderTab
             outputDir={outputDir}
@@ -102,10 +102,10 @@ export const App: React.FC = () => {
         </div>
       </main>
 
-      <footer className="border-t border-[#2A303C]/60 bg-[#121417] px-5 py-2.5">
-        <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-2 font-mono text-[11px] text-[#94A3B8]">
+      <footer className="border-t border-[#2A303C]/60 bg-[#121417] px-4 py-2.5 sm:px-6 lg:px-8">
+        <div className="flex w-full flex-wrap items-center justify-between gap-2 font-mono text-[11px] text-[#94A3B8]">
           <span>LOADER №8</span>
-          <div className="flex items-center gap-4">
+          <div className="flex flex-wrap items-center gap-4">
             <span>
               yt-dlp:{" "}
               <strong
