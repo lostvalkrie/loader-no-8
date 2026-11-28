@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
 import {
   Check,
+  ChevronDown,
   ClipboardPaste,
   Clock,
   Download,
@@ -9,6 +10,8 @@ import {
   Film,
   FolderOpen,
   Globe,
+  Image as ImageIcon,
+  Layers,
   Loader2,
   Music,
   Search,
@@ -30,6 +33,7 @@ import {
 import {
   DEFAULT_RESOLUTIONS,
   DOWNLOAD_FORMATS,
+  SUPPORTED_SOURCES,
   type DownloadProgressEvent,
   type MediaMetadata,
   type SavedFileRecord,
@@ -52,6 +56,9 @@ export const DownloaderTab: React.FC<DownloaderTabProps> = ({
   const [selectedResolution, setSelectedResolution] = useState<string>("best");
   const [selectedFormats, setSelectedFormats] = useState<string[]>(["mp4"]);
 
+  const [sourcesOpen, setSourcesOpen] = useState(false);
+  const [resOpen, setResOpen] = useState(false);
+
   const [isDownloading, setIsDownloading] = useState(false);
   const [progress, setProgress] = useState<DownloadProgressEvent | null>(null);
   const [downloadError, setDownloadError] = useState<string | null>(null);
@@ -59,10 +66,48 @@ export const DownloaderTab: React.FC<DownloaderTabProps> = ({
 
   const lastFetchedUrlRef = useRef<string>("");
   const activeJobIdRef = useRef<string | null>(null);
+  const sourcesMenuRef = useRef<HTMLDivElement | null>(null);
+  const resMenuRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     onDownloadingChange(isDownloading);
   }, [isDownloading, onDownloadingChange]);
+
+  useEffect(() => {
+    if (!sourcesOpen && !resOpen) return;
+
+    const handlePointerDown = (event: MouseEvent) => {
+      const target = event.target as Node;
+      if (
+        sourcesOpen &&
+        sourcesMenuRef.current &&
+        !sourcesMenuRef.current.contains(target)
+      ) {
+        setSourcesOpen(false);
+      }
+      if (
+        resOpen &&
+        resMenuRef.current &&
+        !resMenuRef.current.contains(target)
+      ) {
+        setResOpen(false);
+      }
+    };
+
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        setSourcesOpen(false);
+        setResOpen(false);
+      }
+    };
+
+    document.addEventListener("mousedown", handlePointerDown);
+    document.addEventListener("keydown", handleKeyDown);
+    return () => {
+      document.removeEventListener("mousedown", handlePointerDown);
+      document.removeEventListener("keydown", handleKeyDown);
+    };
+  }, [sourcesOpen, resOpen]);
 
   // Listen to real-time download-progress events from Rust
   useEffect(() => {
@@ -77,7 +122,7 @@ export const DownloaderTab: React.FC<DownloaderTabProps> = ({
           return;
         }
         setProgress(payload);
-      }
+      },
     );
     return () => {
       unlistenPromise.then((unlisten) => unlisten());
@@ -103,9 +148,8 @@ export const DownloaderTab: React.FC<DownloaderTabProps> = ({
     try {
       const info = await fetchUrlMetadata(trimmed);
       setMetadata(info);
-      if (
-        !info.resolutions.some((r) => r.id === selectedResolution)
-      ) {
+      setResOpen(false);
+      if (!info.resolutions.some((r) => r.id === selectedResolution)) {
         setSelectedResolution("best");
       }
     } catch (err) {
@@ -153,7 +197,7 @@ export const DownloaderTab: React.FC<DownloaderTabProps> = ({
     setSelectedFormats((prev) =>
       prev.includes(formatId)
         ? prev.filter((id) => id !== formatId)
-        : [...prev, formatId]
+        : [...prev, formatId],
     );
   };
 
@@ -163,10 +207,22 @@ export const DownloaderTab: React.FC<DownloaderTabProps> = ({
       setDownloadError("Please paste a valid media URL before downloading.");
       return;
     }
-    if (selectedFormats.length === 0) {
+
+    const imagePinMode = metadata?.durationFormatted === "IMAGE";
+    if (!imagePinMode && selectedFormats.length === 0) {
       setDownloadError("Toggle ON at least one target format pill.");
       return;
     }
+
+    const orderedFormats = DOWNLOAD_FORMATS.filter((f) =>
+      selectedFormats.includes(f.id),
+    ).map((f) => f.id);
+    const dispatchFormats =
+      orderedFormats.length > 0 ? orderedFormats : ["original"];
+    const firstFormatId = imagePinMode ? "image" : dispatchFormats[0];
+    const firstFormatLabel = imagePinMode
+      ? "IMAGE"
+      : dispatchFormats[0].toUpperCase();
 
     const jobId = crypto.randomUUID();
     activeJobIdRef.current = jobId;
@@ -174,10 +230,10 @@ export const DownloaderTab: React.FC<DownloaderTabProps> = ({
     setIsDownloading(true);
     setProgress({
       jobId,
-      formatId: selectedFormats[0],
-      formatLabel: selectedFormats[0].toUpperCase(),
+      formatId: firstFormatId,
+      formatLabel: firstFormatLabel,
       formatIndex: 1,
-      totalFormats: selectedFormats.length,
+      totalFormats: dispatchFormats.length,
       percent: 0,
       overallPercent: 0,
       speed: "--",
@@ -185,21 +241,19 @@ export const DownloaderTab: React.FC<DownloaderTabProps> = ({
       downloadedBytes: null,
       totalBytes: null,
       status: "starting",
-      message: "Dispatching yt-dlp extraction...",
+      message: imagePinMode
+        ? "Fetching Pinterest image..."
+        : "Dispatching yt-dlp extraction...",
       outputPath: null,
     });
 
     try {
-      const orderedFormats = DOWNLOAD_FORMATS.filter((f) =>
-        selectedFormats.includes(f.id)
-      ).map((f) => f.id);
-
       const res = await startDownload({
         jobId,
         url: trimmed,
         title: metadata?.title ?? null,
         resolution: selectedResolution,
-        formats: orderedFormats,
+        formats: dispatchFormats,
         outputDir,
       });
 
@@ -226,26 +280,27 @@ export const DownloaderTab: React.FC<DownloaderTabProps> = ({
   };
 
   const resolutionList = metadata?.resolutions ?? DEFAULT_RESOLUTIONS;
+  const selectedResolutionOption =
+    DEFAULT_RESOLUTIONS.find((r) => r.id === selectedResolution) ??
+    DEFAULT_RESOLUTIONS[0];
+  const isImagePin = metadata?.durationFormatted === "IMAGE";
   const videoFormats = DOWNLOAD_FORMATS.filter((f) => f.category === "video");
   const audioFormats = DOWNLOAD_FORMATS.filter((f) => f.category === "audio");
   const hasVideoFormatSelected = selectedFormats.some((id) =>
-    videoFormats.some((vf) => vf.id === id)
+    videoFormats.some((vf) => vf.id === id),
   );
 
   return (
     <div className="space-y-4">
       {/* 1. URL Input Card */}
       <section className="rounded-xl border border-[#2A303C] bg-[#1A1E24] p-4 transition-colors hover:border-[#2A303C]">
-        <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2">
+        <div className="mb-2.5 flex items-center justify-between gap-2">
           <label
             htmlFor="media-url-input"
             className="text-xs font-semibold uppercase tracking-wider text-[#94A3B8]"
           >
             Target Stream URL
           </label>
-          <span className="text-[11px] text-[#94A3B8]">
-            YouTube · TikTok · X/Twitter · Twitch · SoundCloud · Instagram
-          </span>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
@@ -261,7 +316,7 @@ export const DownloaderTab: React.FC<DownloaderTabProps> = ({
                   triggerMetadataFetch(url, true);
                 }
               }}
-              placeholder="https://www.youtube.com/watch?v=... or any supported media link"
+              placeholder="https://www.youtube.com/watch?v=... or Pinterest / TikTok / IG link"
               className="w-full rounded-lg border border-[#2A303C] bg-[#222730] py-2.5 pr-9 pl-10 text-sm text-[#F1F5F9] placeholder-[#94A3B8]/60 outline-none transition focus:border-[#00F0B5] focus:ring-2 focus:ring-[#00F0B5]/20"
             />
             {url && (
@@ -298,6 +353,70 @@ export const DownloaderTab: React.FC<DownloaderTabProps> = ({
             )}
             <span>{isFetchingMeta ? "Inspecting..." : "Fetch Info"}</span>
           </button>
+
+          <div ref={sourcesMenuRef} className="relative">
+            <button
+              type="button"
+              onClick={() => {
+                setSourcesOpen((prev) => !prev);
+                setResOpen(false);
+              }}
+              aria-expanded={sourcesOpen}
+              aria-haspopup="true"
+              className={`inline-flex cursor-pointer items-center gap-1.5 rounded-lg border px-3 py-2.5 text-xs font-semibold transition ${
+                sourcesOpen
+                  ? "border-[#00F0B5] bg-[#222730] text-[#00F0B5] shadow-[0_0_16px_rgba(0,240,181,0.12)]"
+                  : "border-[#2A303C] bg-[#222730] text-[#F1F5F9] hover:border-[#00F0B5] hover:text-[#00F0B5]"
+              }`}
+            >
+              <Layers className="h-4 w-4 text-[#00F0B5]" />
+              <span>Sources</span>
+              <ChevronDown
+                className={`h-3.5 w-3.5 text-[#94A3B8] transition-transform duration-150 ${
+                  sourcesOpen ? "rotate-180 text-[#00F0B5]" : ""
+                }`}
+              />
+            </button>
+
+            {sourcesOpen && (
+              <div className="absolute top-full right-0 z-30 mt-2 w-72 rounded-xl border border-[#2A303C] bg-[#1A1E24] p-3 shadow-[0_14px_34px_rgba(0,0,0,0.6)]">
+                <div className="mb-2.5 flex items-center justify-between border-b border-[#2A303C] pb-2">
+                  <span className="text-[11px] font-semibold uppercase tracking-wider text-[#F1F5F9]">
+                    Supported Sources
+                  </span>
+                  <span className="rounded border border-[#00F0B5]/35 bg-[#00F0B5]/10 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-[#00F0B5]">
+                    1,000+ sites
+                  </span>
+                </div>
+
+                <div className="grid grid-cols-2 gap-1.5">
+                  {SUPPORTED_SOURCES.map((source) => (
+                    <div
+                      key={source.name}
+                      className="rounded-lg border border-[#2A303C]/80 bg-[#222730]/75 px-2.5 py-1.5"
+                    >
+                      <div className="flex items-center gap-1.5">
+                        <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-[#00F0B5]" />
+                        <span className="truncate text-xs font-semibold text-[#F1F5F9]">
+                          {source.name}
+                        </span>
+                      </div>
+                      <div className="mt-0.5 pl-3 text-[10px] text-[#94A3B8]">
+                        {source.kind}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+
+                <p className="mt-2.5 border-t border-[#2A303C] pt-2 text-[11px] leading-relaxed text-[#94A3B8]">
+                  Supports Pinterest video,{" "}
+                  <span className="font-mono text-[#F1F5F9]">pin.it</span> short
+                  links &amp; original images, plus 1,000+ extractors via
+                  yt-dlp.
+                </p>
+              </div>
+            )}
+          </div>
         </div>
 
         {metaError && (
@@ -336,7 +455,11 @@ export const DownloaderTab: React.FC<DownloaderTabProps> = ({
                   </div>
                 )}
                 <span className="absolute right-2 bottom-2 inline-flex items-center gap-1 rounded bg-[#121417]/90 px-1.5 py-0.5 font-mono text-[11px] font-semibold text-[#00F0B5] backdrop-blur">
-                  <Clock className="h-3 w-3" />
+                  {isImagePin ? (
+                    <ImageIcon className="h-3 w-3" />
+                  ) : (
+                    <Clock className="h-3 w-3" />
+                  )}
                   {metadata.durationFormatted}
                 </span>
                 {metadata.extractor && (
@@ -376,15 +499,19 @@ export const DownloaderTab: React.FC<DownloaderTabProps> = ({
 
                 {/* Video Resolution Pills */}
                 <div className="pt-1">
-                  <div className="mb-1.5 flex items-center gap-2">
+                  <div className="mb-1.5 flex flex-wrap items-center gap-2">
                     <span className="text-[11px] font-semibold uppercase tracking-wider text-[#94A3B8]">
-                      Max Video Resolution
+                      {isImagePin ? "Image Quality" : "Max Video Resolution"}
                     </span>
-                    {!hasVideoFormatSelected && (
+                    {isImagePin ? (
+                      <span className="font-mono text-[10px] text-[#00F0B5]">
+                        (Image pin — saves original high-res image)
+                      </span>
+                    ) : !hasVideoFormatSelected ? (
                       <span className="font-mono text-[10px] text-[#94A3B8]">
                         (Audio-only selected — uses best audio stream)
                       </span>
-                    )}
+                    ) : null}
                   </div>
                   <div className="flex flex-wrap gap-1.5">
                     {resolutionList.map((res) => {
@@ -430,21 +557,70 @@ export const DownloaderTab: React.FC<DownloaderTabProps> = ({
             </span>
           </div>
 
-          <div className="flex items-center gap-2 text-xs">
+          <div className="flex flex-wrap items-center gap-2 text-xs">
             {!metadata && (
-              <div className="flex items-center gap-1.5 mr-2">
-                <span className="text-[11px] text-[#94A3B8]">Res:</span>
-                <select
-                  value={selectedResolution}
-                  onChange={(e) => setSelectedResolution(e.target.value)}
-                  className="rounded-md border border-[#2A303C] bg-[#222730] px-2 py-1 font-mono text-xs text-[#F1F5F9] outline-none focus:border-[#00F0B5]"
+              <div
+                ref={resMenuRef}
+                className="relative mr-1 flex items-center gap-1.5"
+              >
+                <span className="text-[11px] font-medium text-[#94A3B8]">
+                  Res:
+                </span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setResOpen((prev) => !prev);
+                    setSourcesOpen(false);
+                  }}
+                  aria-expanded={resOpen}
+                  aria-haspopup="listbox"
+                  className={`inline-flex cursor-pointer items-center gap-2 rounded-lg border bg-[#222730] px-2.5 py-1 font-mono text-xs font-medium transition ${
+                    resOpen
+                      ? "border-[#00F0B5] text-[#00F0B5] shadow-[0_0_12px_rgba(0,240,181,0.12)]"
+                      : "border-[#2A303C] text-[#F1F5F9] hover:border-[#00F0B5]/70"
+                  }`}
                 >
-                  {DEFAULT_RESOLUTIONS.map((r) => (
-                    <option key={r.id} value={r.id}>
-                      {r.label}
-                    </option>
-                  ))}
-                </select>
+                  <span>{selectedResolutionOption.label}</span>
+                  <ChevronDown
+                    className={`h-3.5 w-3.5 text-[#94A3B8] transition-transform duration-150 ${
+                      resOpen ? "rotate-180 text-[#00F0B5]" : ""
+                    }`}
+                  />
+                </button>
+
+                {resOpen && (
+                  <div
+                    role="listbox"
+                    aria-label="Default download resolution"
+                    className="absolute top-full right-0 z-30 mt-1.5 min-w-44 overflow-hidden rounded-xl border border-[#2A303C] bg-[#1A1E24] p-1 shadow-[0_14px_34px_rgba(0,0,0,0.6)]"
+                  >
+                    {DEFAULT_RESOLUTIONS.map((r) => {
+                      const active = r.id === selectedResolution;
+                      return (
+                        <button
+                          key={r.id}
+                          type="button"
+                          role="option"
+                          aria-selected={active}
+                          onClick={() => {
+                            setSelectedResolution(r.id);
+                            setResOpen(false);
+                          }}
+                          className={`flex w-full cursor-pointer items-center justify-between gap-3 rounded-lg px-2.5 py-1.5 text-left font-mono text-xs transition ${
+                            active
+                              ? "bg-[#00F0B5]/12 font-semibold text-[#00F0B5]"
+                              : "text-[#F1F5F9]/90 hover:bg-[#222730] hover:text-[#00F0B5]"
+                          }`}
+                        >
+                          <span>{r.label}</span>
+                          {active && (
+                            <Check className="h-3.5 w-3.5 shrink-0 text-[#00F0B5]" />
+                          )}
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
               </div>
             )}
             <button
@@ -563,7 +739,14 @@ export const DownloaderTab: React.FC<DownloaderTabProps> = ({
         {/* Action & Live Telemetry Bar */}
         <div className="mt-4 flex flex-wrap items-center justify-between gap-3 border-t border-[#2A303C] pt-4">
           <div className="text-xs text-[#94A3B8]">
-            {selectedFormats.length === 0 ? (
+            {isImagePin ? (
+              <span>
+                Target:{" "}
+                <span className="font-mono font-semibold text-[#00F0B5]">
+                  Original Pinterest Image
+                </span>
+              </span>
+            ) : selectedFormats.length === 0 ? (
               <span className="text-amber-300">
                 Select at least one output format above.
               </span>
@@ -572,7 +755,7 @@ export const DownloaderTab: React.FC<DownloaderTabProps> = ({
                 Queued formats:{" "}
                 <span className="font-mono font-semibold text-[#00F0B5]">
                   {DOWNLOAD_FORMATS.filter((f) =>
-                    selectedFormats.includes(f.id)
+                    selectedFormats.includes(f.id),
                   )
                     .map((f) => f.label)
                     .join(" + ")}
@@ -595,18 +778,24 @@ export const DownloaderTab: React.FC<DownloaderTabProps> = ({
               <button
                 type="button"
                 onClick={handleStartDownload}
-                disabled={!url.trim() || selectedFormats.length === 0}
+                disabled={
+                  !url.trim() || (!isImagePin && selectedFormats.length === 0)
+                }
                 className="inline-flex cursor-pointer items-center gap-2 rounded-lg bg-[#00F0B5] px-5 py-2.5 text-xs font-extrabold uppercase tracking-wider text-[#121417] shadow-[0_0_20px_rgba(0,240,181,0.3)] transition hover:bg-[#06BF9A] disabled:cursor-not-allowed disabled:opacity-40 disabled:shadow-none"
               >
                 <Download className="h-4 w-4 stroke-[2.5]" />
                 <span>
-                  Download{" "}
-                  {selectedFormats.length > 1
-                    ? `${selectedFormats.length} Formats`
-                    : selectedFormats.length === 1
-                    ? DOWNLOAD_FORMATS.find((f) => f.id === selectedFormats[0])
-                        ?.label
-                    : ""}
+                  {isImagePin
+                    ? "Download Image"
+                    : `Download ${
+                        selectedFormats.length > 1
+                          ? `${selectedFormats.length} Formats`
+                          : selectedFormats.length === 1
+                            ? DOWNLOAD_FORMATS.find(
+                                (f) => f.id === selectedFormats[0],
+                              )?.label
+                            : ""
+                      }`}
                 </span>
               </button>
             )}
@@ -623,7 +812,8 @@ export const DownloaderTab: React.FC<DownloaderTabProps> = ({
       {/* 4. Live Progress Telemetry Panel */}
       {(isDownloading ||
         (progress &&
-          (progress.status === "completed" || progress.status === "cancelled"))) &&
+          (progress.status === "completed" ||
+            progress.status === "cancelled"))) &&
         progress && (
           <section className="rounded-xl border border-[#00F0B5]/40 bg-[#1A1E24] p-4 shadow-[0_0_24px_rgba(0,240,181,0.07)]">
             <div className="mb-2 flex flex-wrap items-center justify-between gap-2">

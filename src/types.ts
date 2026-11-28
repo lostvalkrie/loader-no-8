@@ -147,6 +147,27 @@ export interface ConvertBatchResult {
   errors: string[];
 }
 
+export interface SupportedSource {
+  name: string;
+  kind: string;
+}
+
+export const SUPPORTED_SOURCES: SupportedSource[] = [
+  { name: "YouTube", kind: "Video · Audio" },
+  { name: "TikTok", kind: "Video · Audio" },
+  { name: "Instagram", kind: "Reels · Video" },
+  { name: "Pinterest", kind: "Video · Images" },
+  { name: "X / Twitter", kind: "Video · GIF" },
+  { name: "Twitch", kind: "VODs · Clips" },
+  { name: "VK", kind: "Video" },
+  { name: "Reddit", kind: "Video · GIF" },
+  { name: "Vimeo", kind: "Video" },
+  { name: "Rutube", kind: "Video" },
+  { name: "Bilibili", kind: "Video" },
+  { name: "SoundCloud", kind: "Audio" },
+  { name: "Bandcamp", kind: "Audio" },
+];
+
 export interface DownloadFormatChip {
   id: string;
   label: string;
