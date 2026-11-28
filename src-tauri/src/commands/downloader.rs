@@ -58,6 +58,27 @@ fn curl_binary() -> &'static Path {
     }
 }
 
+async fn curl_output(args: &[&str]) -> Result<Vec<u8>, String> {
+    let output = silent_command_path(curl_binary())
+        .args(args)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .output()
+        .await
+        .map_err(|e| format!("Failed to run curl: {e}"))?;
+
+    if !output.status.success() {
+        let err = String::from_utf8_lossy(&output.stderr).trim().to_string();
+        return Err(if err.is_empty() {
+            "curl request failed".to_string()
+        } else {
+            err
+        });
+    }
+
+    Ok(output.stdout)
+}
+
 fn is_pinterest_shortlink(url: &str) -> bool {
     let lower = url.trim().to_ascii_lowercase();
     lower.starts_with("https://pin.it/") || lower.starts_with("http://pin.it/")
@@ -107,27 +128,21 @@ async fn resolve_pinterest_url(raw_url: &str) -> String {
         "/dev/null"
     };
 
-    if let Ok(output) = silent_command_path(curl_binary())
-        .args([
-            "-sIL",
-            "--max-time",
-            "10",
-            "-o",
-            null_sink,
-            "-w",
-            "%{url_effective}",
-            trimmed,
-        ])
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .output()
-        .await
+    if let Ok(stdout) = curl_output(&[
+        "-sIL",
+        "--max-time",
+        "10",
+        "-o",
+        null_sink,
+        "-w",
+        "%{url_effective}",
+        trimmed,
+    ])
+    .await
     {
-        if output.status.success() {
-            let effective = String::from_utf8_lossy(&output.stdout).trim().to_string();
-            if effective.starts_with("http://") || effective.starts_with("https://") {
-                return effective;
-            }
+        let effective = String::from_utf8_lossy(&stdout).trim().to_string();
+        if effective.starts_with("http://") || effective.starts_with("https://") {
+            return effective;
         }
     }
 
@@ -153,30 +168,21 @@ async fn fetch_pinterest_pin_json(pin_id: &str) -> Result<Value, String> {
     })
     .to_string();
 
-    let output = silent_command_path(curl_binary())
-        .args([
-            "-sS",
-            "-G",
-            "--max-time",
-            "12",
-            "https://www.pinterest.com/resource/PinResource/get/",
-            "--data-urlencode",
-            &format!("data={payload}"),
-            "-H",
-            "X-Pinterest-PWS-Handler: www/[username].js",
-        ])
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .output()
-        .await
-        .map_err(|e| format!("Failed to query Pinterest metadata: {e}"))?;
+    let stdout = curl_output(&[
+        "-sS",
+        "-G",
+        "--max-time",
+        "12",
+        "https://www.pinterest.com/resource/PinResource/get/",
+        "--data-urlencode",
+        &format!("data={payload}"),
+        "-H",
+        "X-Pinterest-PWS-Handler: www/[username].js",
+    ])
+    .await
+    .map_err(|e| format!("Pinterest request failed: {e}"))?;
 
-    if !output.status.success() {
-        let err = String::from_utf8_lossy(&output.stderr);
-        return Err(format!("Pinterest request failed: {}", err.trim()));
-    }
-
-    let parsed: Value = serde_json::from_slice(&output.stdout)
+    let parsed: Value = serde_json::from_slice(&stdout)
         .map_err(|e| format!("Failed to parse Pinterest JSON: {e}"))?;
 
     parsed
@@ -476,110 +482,105 @@ async fn try_find_archive_org_flac_url(
         "mediatype:audio AND format:FLAC AND -access-restricted-item:true AND ({term_clause})"
     );
 
-    let search_out = silent_command_path(curl_binary())
-        .args([
-            "-sS",
-            "-G",
-            "--max-time",
-            "6",
-            "https://archive.org/advancedsearch.php",
-            "--data-urlencode",
-            &format!("q={lucene_query}"),
-            "--data-urlencode",
-            "fl[]=identifier",
-            "--data-urlencode",
-            "fl[]=title",
-            "--data-urlencode",
-            "rows=4",
-            "--data-urlencode",
-            "output=json",
-        ])
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .output()
-        .await
-        .ok()?;
+    let search_stdout = curl_output(&[
+        "-sS",
+        "-G",
+        "--max-time",
+        "6",
+        "https://archive.org/advancedsearch.php",
+        "--data-urlencode",
+        &format!("q={lucene_query}"),
+        "--data-urlencode",
+        "fl[]=identifier",
+        "--data-urlencode",
+        "fl[]=title",
+        "--data-urlencode",
+        "rows=4",
+        "--data-urlencode",
+        "output=json",
+    ])
+    .await
+    .ok()?;
 
-    if !search_out.status.success() {
-        return None;
-    }
-
-    let search_json: Value = serde_json::from_slice(&search_out.stdout).ok()?;
+    let search_json: Value = serde_json::from_slice(&search_stdout).ok()?;
     let docs = search_json
         .get("response")
         .and_then(|r| r.get("docs"))
         .and_then(|d| d.as_array())?;
 
+    let mut handles = Vec::new();
     for doc in docs.iter().take(3) {
         let Some(identifier) = doc.get("identifier").and_then(|v| v.as_str()) else {
             continue;
         };
+        let identifier = identifier.to_string();
         let item_title = doc
             .get("title")
             .and_then(|v| v.as_str())
             .unwrap_or("")
             .to_lowercase();
+        let tokens = title_tokens.clone();
 
-        let files_url = format!("https://archive.org/metadata/{identifier}/files");
-        let files_out = silent_command_path(curl_binary())
-            .args(["-sS", "--max-time", "6", &files_url])
-            .stdout(Stdio::piped())
-            .stderr(Stdio::null())
-            .output()
-            .await
-            .ok()?;
+        handles.push(tokio::spawn(async move {
+            let files_url = format!("https://archive.org/metadata/{identifier}/files");
+            let files_stdout = curl_output(&["-sS", "--max-time", "6", &files_url])
+                .await
+                .ok()?;
+            let files_json: Value = serde_json::from_slice(&files_stdout).ok()?;
+            let files = files_json.get("result").and_then(|r| r.as_array())?;
 
-        if !files_out.status.success() {
-            continue;
-        }
+            for file in files {
+                let source = file.get("source").and_then(|v| v.as_str()).unwrap_or("");
+                let format = file.get("format").and_then(|v| v.as_str()).unwrap_or("");
+                let name = file.get("name").and_then(|v| v.as_str()).unwrap_or("");
+                let is_private = file
+                    .get("private")
+                    .and_then(|v| v.as_str())
+                    .map(|s| s.eq_ignore_ascii_case("true"))
+                    .unwrap_or(false);
 
-        let files_json: Value = serde_json::from_slice(&files_out.stdout).ok()?;
-        let Some(files) = files_json.get("result").and_then(|r| r.as_array()) else {
-            continue;
-        };
-
-        for file in files {
-            let source = file.get("source").and_then(|v| v.as_str()).unwrap_or("");
-            let format = file.get("format").and_then(|v| v.as_str()).unwrap_or("");
-            let name = file.get("name").and_then(|v| v.as_str()).unwrap_or("");
-            let is_private = file
-                .get("private")
-                .and_then(|v| v.as_str())
-                .map(|s| s.eq_ignore_ascii_case("true"))
-                .unwrap_or(false);
-
-            if is_private
-                || source != "original"
-                || (!format.eq_ignore_ascii_case("flac") && !name.to_ascii_lowercase().ends_with(".flac"))
-            {
-                continue;
-            }
-
-            if let Some(target_dur) = duration_secs.filter(|&d| d > 5.0) {
-                let Some(file_dur) = parse_archive_duration_secs(file.get("length")) else {
-                    continue;
-                };
-                if (file_dur - target_dur).abs() > 8.0 {
+                if is_private
+                    || source != "original"
+                    || (!format.eq_ignore_ascii_case("flac")
+                        && !name.to_ascii_lowercase().ends_with(".flac"))
+                {
                     continue;
                 }
-            }
 
-            let file_title = file
-                .get("title")
-                .and_then(|v| v.as_str())
-                .unwrap_or("")
-                .to_lowercase();
-            let hay = format!("{} {} {}", item_title, file_title, name.to_lowercase());
-            if !title_tokens.iter().all(|tok| hay.contains(tok.as_str())) {
-                continue;
-            }
+                if let Some(target_dur) = duration_secs.filter(|&d| d > 5.0) {
+                    let Some(file_dur) = parse_archive_duration_secs(file.get("length")) else {
+                        continue;
+                    };
+                    if (file_dur - target_dur).abs() > 8.0 {
+                        continue;
+                    }
+                }
 
-            let encoded_name = name
-                .split('/')
-                .map(percent_encode_path_segment)
-                .collect::<Vec<_>>()
-                .join("/");
-            let dl_url = format!("https://archive.org/download/{identifier}/{encoded_name}");
+                let file_title = file
+                    .get("title")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("")
+                    .to_lowercase();
+                let hay = format!("{} {} {}", item_title, file_title, name.to_lowercase());
+                if !tokens.iter().all(|tok| hay.contains(tok.as_str())) {
+                    continue;
+                }
+
+                let encoded_name = name
+                    .split('/')
+                    .map(percent_encode_path_segment)
+                    .collect::<Vec<_>>()
+                    .join("/");
+                return Some(format!(
+                    "https://archive.org/download/{identifier}/{encoded_name}"
+                ));
+            }
+            None
+        }));
+    }
+
+    for handle in handles {
+        if let Ok(Some(dl_url)) = handle.await {
             return Some((dl_url, title.to_string()));
         }
     }
@@ -1381,6 +1382,46 @@ fn collect_completed_files(temp_dir: &Path) -> Vec<PathBuf> {
     results
 }
 
+#[allow(clippy::too_many_arguments)]
+fn emit_download_cancelled(
+    app: &AppHandle,
+    job_id: String,
+    format_id: String,
+    format_label: String,
+    format_index: usize,
+    total_formats: usize,
+    percent: f64,
+    overall_percent: f64,
+    saved_files: Vec<SavedFileRecord>,
+    errors: Vec<String>,
+) -> DownloadBatchResult {
+    let _ = app.emit(
+        "download-progress",
+        DownloadProgressEvent {
+            job_id: job_id.clone(),
+            format_id,
+            format_label,
+            format_index,
+            total_formats,
+            percent,
+            overall_percent,
+            speed: "--".to_string(),
+            eta: "--:--".to_string(),
+            downloaded_bytes: None,
+            total_bytes: None,
+            status: "cancelled".to_string(),
+            message: "Download cancelled by user.".to_string(),
+            output_path: None,
+        },
+    );
+    DownloadBatchResult {
+        job_id,
+        saved_files,
+        cancelled: true,
+        errors,
+    }
+}
+
 #[tauri::command]
 pub async fn start_download(
     app: AppHandle,
@@ -1457,28 +1498,23 @@ pub async fn start_download(
 
         let temp_dir = create_staging_dir(&output_dir, "loader-no-8-pin")?;
         let temp_file = temp_dir.join(format!("pin.{ext}"));
-        let dl_output = silent_command_path(curl_binary())
-            .args([
-                "-fL",
-                "--max-time",
-                "60",
-                "-o",
-                &temp_file.to_string_lossy(),
-                &pin.image_url,
-            ])
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .output()
-            .await
-            .map_err(|e| {
-                let _ = std::fs::remove_dir_all(&temp_dir);
-                format!("Failed to download Pinterest image: {e}")
-            })?;
-
-        if !dl_output.status.success() || !temp_file.exists() {
+        if let Err(err) = curl_output(&[
+            "-fL",
+            "--max-time",
+            "60",
+            "-o",
+            &temp_file.to_string_lossy(),
+            &pin.image_url,
+        ])
+        .await
+        {
             let _ = std::fs::remove_dir_all(&temp_dir);
-            let err = String::from_utf8_lossy(&dl_output.stderr);
-            return Err(format!("Pinterest image download failed: {}", err.trim()));
+            return Err(format!("Pinterest image download failed: {err}"));
+        }
+
+        if !temp_file.exists() {
+            let _ = std::fs::remove_dir_all(&temp_dir);
+            return Err("Pinterest image download produced no file.".to_string());
         }
 
         let raw_stem = request
@@ -1712,31 +1748,18 @@ pub async fn start_download(
                         continue;
                     }
                     Err(_) if state.download_cancelled.load(Ordering::SeqCst) => {
-                        let _ = app.emit(
-                            "download-progress",
-                            DownloadProgressEvent {
-                                job_id: request.job_id.clone(),
-                                format_id: format_id.clone(),
-                                format_label,
-                                format_index,
-                                total_formats,
-                                percent: 0.0,
-                                overall_percent: ((idx as f64) / (total_formats as f64)) * 100.0,
-                                speed: "--".to_string(),
-                                eta: "--:--".to_string(),
-                                downloaded_bytes: None,
-                                total_bytes: None,
-                                status: "cancelled".to_string(),
-                                message: "Download cancelled by user.".to_string(),
-                                output_path: None,
-                            },
-                        );
-                        return Ok(DownloadBatchResult {
-                            job_id: request.job_id,
+                        return Ok(emit_download_cancelled(
+                            &app,
+                            request.job_id,
+                            format_id.clone(),
+                            format_label,
+                            format_index,
+                            total_formats,
+                            0.0,
+                            ((idx as f64) / (total_formats as f64)) * 100.0,
                             saved_files,
-                            cancelled: true,
                             errors,
-                        });
+                        ));
                     }
                     _ => {}
                 }
@@ -1908,31 +1931,18 @@ pub async fn start_download(
 
         if state.download_cancelled.load(Ordering::SeqCst) {
             let _ = std::fs::remove_dir_all(&temp_dir);
-            let _ = app.emit(
-                "download-progress",
-                DownloadProgressEvent {
-                    job_id: request.job_id.clone(),
-                    format_id: format_id.clone(),
-                    format_label,
-                    format_index,
-                    total_formats,
-                    percent: current_percent,
-                    overall_percent: ((idx as f64) / (total_formats as f64)) * 100.0,
-                    speed: "--".to_string(),
-                    eta: "--:--".to_string(),
-                    downloaded_bytes: None,
-                    total_bytes: None,
-                    status: "cancelled".to_string(),
-                    message: "Download cancelled by user.".to_string(),
-                    output_path: None,
-                },
-            );
-            return Ok(DownloadBatchResult {
-                job_id: request.job_id,
+            return Ok(emit_download_cancelled(
+                &app,
+                request.job_id,
+                format_id.clone(),
+                format_label,
+                format_index,
+                total_formats,
+                current_percent,
+                ((idx as f64) / (total_formats as f64)) * 100.0,
                 saved_files,
-                cancelled: true,
                 errors,
-            });
+            ));
         }
 
         match status_res {
@@ -1988,33 +1998,18 @@ pub async fn start_download(
                                 Ok(mp4_path) => transcoded_files.push(mp4_path),
                                 Err(_err) if state.download_cancelled.load(Ordering::SeqCst) => {
                                     let _ = std::fs::remove_dir_all(&temp_dir);
-                                    let _ = app.emit(
-                                        "download-progress",
-                                        DownloadProgressEvent {
-                                            job_id: request.job_id.clone(),
-                                            format_id: format_id.clone(),
-                                            format_label,
-                                            format_index,
-                                            total_formats,
-                                            percent: current_percent,
-                                            overall_percent: ((idx as f64)
-                                                / (total_formats as f64))
-                                                * 100.0,
-                                            speed: "--".to_string(),
-                                            eta: "--:--".to_string(),
-                                            downloaded_bytes: None,
-                                            total_bytes: None,
-                                            status: "cancelled".to_string(),
-                                            message: "Download cancelled by user.".to_string(),
-                                            output_path: None,
-                                        },
-                                    );
-                                    return Ok(DownloadBatchResult {
-                                        job_id: request.job_id,
+                                    return Ok(emit_download_cancelled(
+                                        &app,
+                                        request.job_id,
+                                        format_id.clone(),
+                                        format_label,
+                                        format_index,
+                                        total_formats,
+                                        current_percent,
+                                        ((idx as f64) / (total_formats as f64)) * 100.0,
                                         saved_files,
-                                        cancelled: true,
                                         errors,
-                                    });
+                                    ));
                                 }
                                 Err(err) => {
                                     errors.push(format!("{format_label}: {err}"));

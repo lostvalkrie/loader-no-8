@@ -271,16 +271,13 @@ export const DownloaderTab: React.FC<DownloaderTabProps> = ({
     lastFetchedUrlRef.current = "";
   };
 
-  const toggleFormat = (formatId: string) => {
-    setSelectedFormats((prev) =>
-      prev.includes(formatId)
-        ? prev.filter((id) => id !== formatId)
-        : [...prev, formatId],
-    );
-  };
+  const setActiveFormats = isImagePin
+    ? setSelectedImageFormats
+    : setSelectedFormats;
+  const setActiveTemplates = isImagePin ? setImageTemplates : setMediaTemplates;
 
-  const toggleImageFormat = (formatId: string) => {
-    setSelectedImageFormats((prev) =>
+  const toggleActiveFormat = (formatId: string) => {
+    setActiveFormats((prev) =>
       prev.includes(formatId)
         ? prev.filter((id) => id !== formatId)
         : [...prev, formatId],
@@ -306,15 +303,17 @@ export const DownloaderTab: React.FC<DownloaderTabProps> = ({
     .map((f) => f.id);
   const activeTemplates = isImagePin ? imageTemplates : mediaTemplates;
 
-  const isTemplateActive = (tpl: DownloadTemplate) => {
-    if (tpl.formats.length !== activeFormats.length) return false;
-    const sameFormats = tpl.formats.every((id) => activeFormats.includes(id));
-    if (!sameFormats) return false;
-    if (tpl.kind === "media" && tpl.resolution) {
-      return tpl.resolution === selectedResolution;
-    }
-    return true;
-  };
+  const getFormatLabel = (id: string) =>
+    activeFormatDefs.find((f) => f.id === id)?.label ?? id.toUpperCase();
+
+  const joinFormatLabels = (ids: string[]) => ids.map(getFormatLabel).join(" + ");
+
+  const isTemplateActive = (tpl: DownloadTemplate) =>
+    tpl.formats.length === activeFormats.length &&
+    tpl.formats.every((id) => activeFormats.includes(id)) &&
+    (tpl.kind !== "media" ||
+      !tpl.resolution ||
+      tpl.resolution === selectedResolution);
 
   const applyTemplate = (tpl: DownloadTemplate) => {
     if (tpl.kind === "image") {
@@ -323,19 +322,16 @@ export const DownloaderTab: React.FC<DownloaderTabProps> = ({
     }
     setSelectedFormats(tpl.formats);
     if (tpl.resolution) {
-      if (resolutionList.some((r) => r.id === tpl.resolution)) {
-        setSelectedResolution(tpl.resolution);
-      } else {
-        setSelectedResolution("best");
-      }
+      setSelectedResolution(
+        resolutionList.some((r) => r.id === tpl.resolution)
+          ? tpl.resolution
+          : "best",
+      );
     }
   };
 
   const buildSuggestedTemplateName = () => {
-    const labels = activeFormatDefs
-      .filter((f) => activeFormats.includes(f.id))
-      .map((f) => f.label)
-      .join(" + ");
+    const labels = joinFormatLabels(orderedActiveFormats);
     if (!isImagePin && selectedResolution !== "best") {
       return `${labels} (${selectedResolution}p)`;
     }
@@ -345,44 +341,27 @@ export const DownloaderTab: React.FC<DownloaderTabProps> = ({
   const handleSaveTemplate = () => {
     if (orderedActiveFormats.length === 0) return;
     const name = newTemplateName.trim() || buildSuggestedTemplateName();
-    const created: DownloadTemplate = isImagePin
-      ? {
-          id: crypto.randomUUID(),
-          name,
-          kind: "image",
-          formats: orderedActiveFormats,
-        }
-      : {
-          id: crypto.randomUUID(),
-          name,
-          kind: "media",
-          formats: orderedActiveFormats,
-          resolution: selectedResolution,
-        };
+    const created: DownloadTemplate = {
+      id: crypto.randomUUID(),
+      name,
+      kind: isImagePin ? "image" : "media",
+      formats: orderedActiveFormats,
+      ...(isImagePin ? {} : { resolution: selectedResolution }),
+    };
 
-    if (isImagePin) {
-      setImageTemplates((prev) => [...prev, created]);
-    } else {
-      setMediaTemplates((prev) => [...prev, created]);
-    }
+    setActiveTemplates((prev) => [...prev, created]);
     setIsAddingTemplate(false);
     setNewTemplateName("");
   };
 
   const handleDeleteTemplate = (id: string) => {
-    if (isImagePin) {
-      setImageTemplates((prev) => prev.filter((t) => t.id !== id));
-    } else {
-      setMediaTemplates((prev) => prev.filter((t) => t.id !== id));
-    }
+    setActiveTemplates((prev) => prev.filter((t) => t.id !== id));
   };
 
   const handleRestoreDefaultTemplates = () => {
-    if (isImagePin) {
-      setImageTemplates(DEFAULT_IMAGE_TEMPLATES);
-    } else {
-      setMediaTemplates(DEFAULT_MEDIA_TEMPLATES);
-    }
+    setActiveTemplates(
+      isImagePin ? DEFAULT_IMAGE_TEMPLATES : DEFAULT_MEDIA_TEMPLATES,
+    );
   };
 
   const handleStartDownload = async () => {
@@ -399,9 +378,7 @@ export const DownloaderTab: React.FC<DownloaderTabProps> = ({
 
     const dispatchFormats = orderedActiveFormats;
     const firstFormatId = dispatchFormats[0];
-    const firstFormatLabel =
-      activeFormatDefs.find((f) => f.id === firstFormatId)?.label ??
-      firstFormatId.toUpperCase();
+    const firstFormatLabel = getFormatLabel(firstFormatId);
 
     const jobId = crypto.randomUUID();
     activeJobIdRef.current = jobId;
@@ -467,8 +444,8 @@ export const DownloaderTab: React.FC<DownloaderTabProps> = ({
     formats: DownloadFormatChip[],
     gridClassName: string,
     wrapperClassName?: string,
-    selectedList: string[] = selectedFormats,
-    onToggle: (id: string) => void = toggleFormat,
+    selectedList: string[] = activeFormats,
+    onToggle: (id: string) => void = toggleActiveFormat,
   ) => (
     <div className={wrapperClassName}>
       <div className="mb-1.5 flex items-center gap-1.5 text-[11px] font-medium text-[#94A3B8]">
@@ -867,11 +844,7 @@ export const DownloaderTab: React.FC<DownloaderTabProps> = ({
             {activeFormats.length > 1 && (
               <button
                 type="button"
-                onClick={() =>
-                  isImagePin
-                    ? setSelectedImageFormats([selectedImageFormats[0]])
-                    : setSelectedFormats([selectedFormats[0]])
-                }
+                onClick={() => setActiveFormats([activeFormats[0]])}
                 className="cursor-pointer rounded-md border border-[#2A303C] bg-[#222730] px-2.5 py-1 text-[11px] font-medium text-[#94A3B8] transition hover:border-[#00F0B5] hover:text-[#F1F5F9]"
               >
                 Reset to 1
@@ -888,7 +861,7 @@ export const DownloaderTab: React.FC<DownloaderTabProps> = ({
             "grid grid-cols-[repeat(auto-fit,minmax(160px,1fr))] gap-2",
             undefined,
             selectedImageFormats,
-            toggleImageFormat,
+            toggleActiveFormat,
           )
         ) : (
           <>
@@ -900,7 +873,7 @@ export const DownloaderTab: React.FC<DownloaderTabProps> = ({
               "grid grid-cols-[repeat(auto-fit,minmax(190px,1fr))] gap-2",
               "mb-3",
               selectedFormats,
-              toggleFormat,
+              toggleActiveFormat,
             )}
 
             {/* Audio Extraction Chips */}
@@ -911,7 +884,7 @@ export const DownloaderTab: React.FC<DownloaderTabProps> = ({
               "grid grid-cols-[repeat(auto-fit,minmax(180px,1fr))] gap-2",
               undefined,
               selectedFormats,
-              toggleFormat,
+              toggleActiveFormat,
             )}
           </>
         )}
@@ -966,13 +939,7 @@ export const DownloaderTab: React.FC<DownloaderTabProps> = ({
                   <button
                     type="button"
                     onClick={() => applyTemplate(tpl)}
-                    title={tpl.formats
-                      .map(
-                        (id) =>
-                          activeFormatDefs.find((f) => f.id === id)?.label ??
-                          id,
-                      )
-                      .join(" + ")}
+                    title={joinFormatLabels(tpl.formats)}
                     className="inline-flex cursor-pointer items-center gap-1.5 px-2.5 py-1 font-mono text-[11px] font-semibold"
                   >
                     <span>{tpl.name}</span>
@@ -1052,10 +1019,7 @@ export const DownloaderTab: React.FC<DownloaderTabProps> = ({
                 <span>
                   Queued formats:{" "}
                   <span className="font-mono font-semibold text-[#00F0B5]">
-                    {activeFormatDefs
-                      .filter((f) => activeFormats.includes(f.id))
-                      .map((f) => f.label)
-                      .join(" + ")}
+                    {joinFormatLabels(orderedActiveFormats)}
                   </span>
                 </span>
                 {!isImagePin &&
@@ -1092,17 +1056,7 @@ export const DownloaderTab: React.FC<DownloaderTabProps> = ({
                 <span>
                   {orderedActiveFormats.length > 1
                     ? `Download ${orderedActiveFormats.length} Formats`
-                    : isImagePin
-                      ? `Download ${
-                          IMAGE_DOWNLOAD_FORMATS.find(
-                            (f) => f.id === orderedActiveFormats[0],
-                          )?.label ?? "Image"
-                        }`
-                      : `Download ${
-                          DOWNLOAD_FORMATS.find(
-                            (f) => f.id === orderedActiveFormats[0],
-                          )?.label ?? ""
-                        }`}
+                    : `Download ${getFormatLabel(orderedActiveFormats[0])}`}
                 </span>
               </button>
             )}
