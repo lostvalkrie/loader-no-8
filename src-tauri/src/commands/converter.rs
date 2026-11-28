@@ -5,15 +5,13 @@ use std::sync::Arc;
 use std::time::Instant;
 use serde_json::Value;
 use tauri::{AppHandle, Emitter, State};
-use tokio::io::{AsyncBufReadExt, BufReader};
-use tokio::sync::mpsc;
-
 use crate::models::{
     ConvertBatchRequest, ConvertBatchResult, ConvertProgressEvent, LocalMediaFile, SavedFileRecord,
 };
 use crate::utils::{
-    create_staging_dir, format_duration, format_eta_seconds, resolve_unique_output_path,
-    silent_command, ProcessManager,
+    create_staging_dir, format_duration, format_eta_seconds, move_staged_file,
+    resolve_unique_output_path, silent_command, spawn_process_line_reader, FfmpegProgressState,
+    ProcessManager,
 };
 
 fn classify_extension(ext: &str) -> &'static str {
@@ -218,6 +216,54 @@ pub async fn probe_local_files(paths: Vec<String>) -> Result<Vec<LocalMediaFile>
     Ok(items)
 }
 
+struct VideoEncodeSpec<'a> {
+    vf: &'a str,
+    video_codec: &'a str,
+    preset: &'a str,
+    crf: &'a str,
+    audio_codec: &'a str,
+    audio_br: &'a str,
+    faststart: bool,
+    muxer: &'a str,
+}
+
+fn push_av_encode_args(args: &mut Vec<String>, spec: VideoEncodeSpec<'_>) {
+    args.extend([
+        "-vf".into(),
+        spec.vf.into(),
+        "-c:v".into(),
+        spec.video_codec.into(),
+        "-preset".into(),
+        spec.preset.into(),
+        "-crf".into(),
+        spec.crf.into(),
+        "-pix_fmt".into(),
+        "yuv420p".into(),
+        "-c:a".into(),
+        spec.audio_codec.into(),
+        "-b:a".into(),
+        spec.audio_br.into(),
+    ]);
+    if spec.faststart {
+        args.extend(["-movflags".into(), "+faststart".into()]);
+    }
+    args.extend(["-f".into(), spec.muxer.into()]);
+}
+
+fn push_raster_image_args(
+    args: &mut Vec<String>,
+    codec: &str,
+    extra: &[&str],
+    quality_preset: &str,
+) {
+    args.extend(["-frames:v".into(), "1".into(), "-c:v".into(), codec.into()]);
+    args.extend(extra.iter().map(|s| (*s).to_string()));
+    if quality_preset == "compact" {
+        args.extend(["-vf".into(), "scale='min(1600,iw)':-1".into()]);
+    }
+    args.extend(["-f".into(), "image2".into()]);
+}
+
 fn build_ffmpeg_conversion_args(
     input_path: &str,
     temp_output_path: &Path,
@@ -259,26 +305,7 @@ fn build_ffmpeg_conversion_args(
                 "compact" => ("28", "faster", "128k"),
                 _ => ("20", "fast", "192k"),
             };
-            args.extend([
-                "-vf".into(),
-                even_scale.into(),
-                "-c:v".into(),
-                "libx264".into(),
-                "-preset".into(),
-                preset.into(),
-                "-crf".into(),
-                crf.into(),
-                "-pix_fmt".into(),
-                "yuv420p".into(),
-                "-c:a".into(),
-                "aac".into(),
-                "-b:a".into(),
-                h264_audio_br.into(),
-                "-movflags".into(),
-                "+faststart".into(),
-                "-f".into(),
-                "mp4".into(),
-            ]);
+            push_av_encode_args(&mut args, VideoEncodeSpec { vf: even_scale, video_codec: "libx264", preset, crf, audio_codec: "aac", audio_br: h264_audio_br, faststart: true, muxer: "mp4" });
         }
         "mp4_hevc" => {
             let (crf, preset) = match quality_preset {
@@ -353,24 +380,7 @@ fn build_ffmpeg_conversion_args(
                     "compact" => "28",
                     _ => "21",
                 };
-                args.extend([
-                    "-vf".into(),
-                    even_scale.into(),
-                    "-c:v".into(),
-                    "libx264".into(),
-                    "-preset".into(),
-                    "medium".into(),
-                    "-crf".into(),
-                    crf.into(),
-                    "-pix_fmt".into(),
-                    "yuv420p".into(),
-                    "-c:a".into(),
-                    "aac".into(),
-                    "-b:a".into(),
-                    audio_br.into(),
-                    "-f".into(),
-                    "matroska".into(),
-                ]);
+                push_av_encode_args(&mut args, VideoEncodeSpec { vf: even_scale, video_codec: "libx264", preset: "medium", crf, audio_codec: "aac", audio_br, faststart: false, muxer: "matroska" });
             }
         }
         "mov" => {
@@ -381,26 +391,7 @@ fn build_ffmpeg_conversion_args(
                 "compact" => "28",
                 _ => "20",
             };
-            args.extend([
-                "-vf".into(),
-                even_scale.into(),
-                "-c:v".into(),
-                "libx264".into(),
-                "-preset".into(),
-                "medium".into(),
-                "-crf".into(),
-                crf.into(),
-                "-pix_fmt".into(),
-                "yuv420p".into(),
-                "-c:a".into(),
-                "aac".into(),
-                "-b:a".into(),
-                audio_br.into(),
-                "-movflags".into(),
-                "+faststart".into(),
-                "-f".into(),
-                "mov".into(),
-            ]);
+            push_av_encode_args(&mut args, VideoEncodeSpec { vf: even_scale, video_codec: "libx264", preset: "medium", crf, audio_codec: "aac", audio_br, faststart: true, muxer: "mov" });
         }
         "gif" => {
             let filter = match quality_preset {
@@ -510,67 +501,21 @@ fn build_ffmpeg_conversion_args(
             args.extend(["-f".into(), "webp".into()]);
         }
         "png" => {
-            args.extend(["-frames:v".into(), "1".into(), "-c:v".into(), "png".into()]);
-            if quality_preset == "compact" {
-                args.extend(["-vf".into(), "scale='min(1600,iw)':-1".into()]);
+            push_raster_image_args(&mut args, "png", &[], quality_preset);
+        }
+        "mp4_av1" | "webm_av1" => {
+            let (crf, preset) = match quality_preset {
+                "original" => ("22", "6"),
+                "high" => ("26", "6"),
+                "medium" => ("32", "7"),
+                "compact" => ("38", "8"),
+                _ => ("28", "6"),
+            };
+            if target_format == "mp4_av1" {
+                push_av_encode_args(&mut args, VideoEncodeSpec { vf: even_scale, video_codec: "libsvtav1", preset, crf, audio_codec: "aac", audio_br, faststart: true, muxer: "mp4" });
+            } else {
+                push_av_encode_args(&mut args, VideoEncodeSpec { vf: even_scale, video_codec: "libsvtav1", preset, crf, audio_codec: "libopus", audio_br, faststart: false, muxer: "webm" });
             }
-            args.extend(["-f".into(), "image2".into()]);
-        }
-        "mp4_av1" => {
-            let (crf, preset) = match quality_preset {
-                "original" => ("22", "6"),
-                "high" => ("26", "6"),
-                "medium" => ("32", "7"),
-                "compact" => ("38", "8"),
-                _ => ("28", "6"),
-            };
-            args.extend([
-                "-vf".into(),
-                even_scale.into(),
-                "-c:v".into(),
-                "libsvtav1".into(),
-                "-preset".into(),
-                preset.into(),
-                "-crf".into(),
-                crf.into(),
-                "-pix_fmt".into(),
-                "yuv420p".into(),
-                "-c:a".into(),
-                "aac".into(),
-                "-b:a".into(),
-                audio_br.into(),
-                "-movflags".into(),
-                "+faststart".into(),
-                "-f".into(),
-                "mp4".into(),
-            ]);
-        }
-        "webm_av1" => {
-            let (crf, preset) = match quality_preset {
-                "original" => ("22", "6"),
-                "high" => ("26", "6"),
-                "medium" => ("32", "7"),
-                "compact" => ("38", "8"),
-                _ => ("28", "6"),
-            };
-            args.extend([
-                "-vf".into(),
-                even_scale.into(),
-                "-c:v".into(),
-                "libsvtav1".into(),
-                "-preset".into(),
-                preset.into(),
-                "-crf".into(),
-                crf.into(),
-                "-pix_fmt".into(),
-                "yuv420p".into(),
-                "-c:a".into(),
-                "libopus".into(),
-                "-b:a".into(),
-                audio_br.into(),
-                "-f".into(),
-                "webm".into(),
-            ]);
         }
         "mov_prores" => {
             let profile = match quality_preset {
@@ -629,24 +574,7 @@ fn build_ffmpeg_conversion_args(
                 "compact" => ("28", "faster"),
                 _ => ("20", "fast"),
             };
-            args.extend([
-                "-vf".into(),
-                even_scale.into(),
-                "-c:v".into(),
-                "libx264".into(),
-                "-preset".into(),
-                preset.into(),
-                "-crf".into(),
-                crf.into(),
-                "-pix_fmt".into(),
-                "yuv420p".into(),
-                "-c:a".into(),
-                "aac".into(),
-                "-b:a".into(),
-                audio_br.into(),
-                "-f".into(),
-                "mpegts".into(),
-            ]);
+            push_av_encode_args(&mut args, VideoEncodeSpec { vf: even_scale, video_codec: "libx264", preset, crf, audio_codec: "aac", audio_br, faststart: false, muxer: "mpegts" });
         }
         "webp_anim" => {
             let vf = match quality_preset {
@@ -800,25 +728,10 @@ fn build_ffmpeg_conversion_args(
             ]);
         }
         "bmp" => {
-            args.extend(["-frames:v".into(), "1".into(), "-c:v".into(), "bmp".into()]);
-            if quality_preset == "compact" {
-                args.extend(["-vf".into(), "scale='min(1600,iw)':-1".into()]);
-            }
-            args.extend(["-f".into(), "image2".into()]);
+            push_raster_image_args(&mut args, "bmp", &[], quality_preset);
         }
         "tiff" => {
-            args.extend([
-                "-frames:v".into(),
-                "1".into(),
-                "-c:v".into(),
-                "tiff".into(),
-                "-compression_algo".into(),
-                "lzw".into(),
-            ]);
-            if quality_preset == "compact" {
-                args.extend(["-vf".into(), "scale='min(1600,iw)':-1".into()]);
-            }
-            args.extend(["-f".into(), "image2".into()]);
+            push_raster_image_args(&mut args, "tiff", &["-compression_algo", "lzw"], quality_preset);
         }
         "ico" => {
             args.extend([
@@ -912,6 +825,7 @@ pub async fn start_conversion(
         {
             Ok(c) => c,
             Err(e) => {
+                let _ = std::fs::remove_dir_all(&staging_dir);
                 return Err(format!(
                     "Failed to launch ffmpeg. Ensure ffmpeg is installed and in PATH ({e})."
                 ));
@@ -923,32 +837,9 @@ pub async fn start_conversion(
             *pid_guard = child.id();
         }
 
-        let (tx, mut rx) = mpsc::unbounded_channel::<(bool, String)>();
-
-        if let Some(stdout) = child.stdout.take() {
-            let tx_out = tx.clone();
-            tokio::spawn(async move {
-                let mut lines = BufReader::new(stdout).lines();
-                while let Ok(Some(line)) = lines.next_line().await {
-                    let _ = tx_out.send((false, line));
-                }
-            });
-        }
-
-        if let Some(stderr) = child.stderr.take() {
-            let tx_err = tx.clone();
-            tokio::spawn(async move {
-                let mut lines = BufReader::new(stderr).lines();
-                while let Ok(Some(line)) = lines.next_line().await {
-                    let _ = tx_err.send((true, line));
-                }
-            });
-        }
-        drop(tx);
-
+        let mut rx = spawn_process_line_reader(&mut child);
         let started_at = Instant::now();
-        let mut out_time_secs: f64 = 0.0;
-        let mut speed_str = "--".to_string();
+        let mut ff_prog = FfmpegProgressState::new("--");
         let mut current_percent: f64 = 0.0;
         let mut last_stderr = String::new();
 
@@ -968,68 +859,48 @@ pub async fn start_conversion(
                 continue;
             }
 
-            if let Some((key, val)) = trimmed.split_once('=') {
-                let key = key.trim();
-                let val = val.trim();
-                match key {
-                    "out_time_us" | "out_time_ms" => {
-                        if let Ok(us) = val.parse::<f64>() {
-                            if us >= 0.0 {
-                                out_time_secs = us / 1_000_000.0;
-                            }
+            if ff_prog.feed_line(trimmed) {
+                let eta = if let Some(total_dur) = item.duration_secs {
+                    if total_dur > 0.0 {
+                        current_percent =
+                            ((ff_prog.out_time_secs / total_dur) * 100.0).clamp(1.0, 99.0);
+                        let elapsed = started_at.elapsed().as_secs_f64();
+                        if current_percent > 2.0 && elapsed > 0.25 {
+                            let est_total = elapsed / (current_percent / 100.0);
+                            format_eta_seconds((est_total - elapsed).max(0.0))
+                        } else {
+                            "--:--".to_string()
                         }
+                    } else {
+                        current_percent = (current_percent + 8.0).min(92.0);
+                        "--:--".to_string()
                     }
-                    "speed" => {
-                        if !val.is_empty() && val != "N/A" {
-                            speed_str = val.to_string();
-                        }
-                    }
-                    "progress" if val == "continue" => {
-                            let eta = if let Some(total_dur) = item.duration_secs {
-                                if total_dur > 0.0 {
-                                    current_percent =
-                                        ((out_time_secs / total_dur) * 100.0).clamp(1.0, 99.0);
-                                    let elapsed = started_at.elapsed().as_secs_f64();
-                                    if current_percent > 2.0 && elapsed > 0.25 {
-                                        let est_total = elapsed / (current_percent / 100.0);
-                                        format_eta_seconds((est_total - elapsed).max(0.0))
-                                    } else {
-                                        "--:--".to_string()
-                                    }
-                                } else {
-                                    current_percent = (current_percent + 8.0).min(92.0);
-                                    "--:--".to_string()
-                                }
-                            } else {
-                                current_percent = 50.0;
-                                "--:--".to_string()
-                            };
+                } else {
+                    current_percent = 50.0;
+                    "--:--".to_string()
+                };
 
-                            let overall = (((idx as f64) + (current_percent / 100.0))
-                                / (total_files as f64))
-                                * 100.0;
+                let overall =
+                    (((idx as f64) + (current_percent / 100.0)) / (total_files as f64)) * 100.0;
 
-                            let _ = app.emit(
-                                "convert-progress",
-                                ConvertProgressEvent {
-                                    batch_id: request.batch_id.clone(),
-                                    file_id: item.id.clone(),
-                                    file_name: item.name.clone(),
-                                    file_index,
-                                    total_files,
-                                    percent: current_percent,
-                                    overall_percent: overall.clamp(0.0, 99.5),
-                                    speed: speed_str.clone(),
-                                    eta,
-                                    status: "converting".to_string(),
-                                    message: format!("Encoding {target_label}..."),
-                                    output_path: None,
-                                output_size_bytes: None,
-                            },
-                        );
-                    }
-                    _ => {}
-                }
+                let _ = app.emit(
+                    "convert-progress",
+                    ConvertProgressEvent {
+                        batch_id: request.batch_id.clone(),
+                        file_id: item.id.clone(),
+                        file_name: item.name.clone(),
+                        file_index,
+                        total_files,
+                        percent: current_percent,
+                        overall_percent: overall.clamp(0.0, 99.5),
+                        speed: ff_prog.speed.clone(),
+                        eta,
+                        status: "converting".to_string(),
+                        message: format!("Encoding {target_label}..."),
+                        output_path: None,
+                        output_size_bytes: None,
+                    },
+                );
             }
         }
 
@@ -1077,13 +948,14 @@ pub async fn start_conversion(
                     false,
                 );
 
-                if std::fs::rename(&temp_file, &dest_path).is_err() {
-                    std::fs::copy(&temp_file, &dest_path)
-                        .map_err(|e| format!("Failed writing converted file: {e}"))?;
-                }
+                let out_size = match move_staged_file(&temp_file, &dest_path) {
+                    Ok(bytes) => bytes,
+                    Err(err) => {
+                        let _ = std::fs::remove_dir_all(&staging_dir);
+                        return Err(err);
+                    }
+                };
                 let _ = std::fs::remove_dir_all(&staging_dir);
-
-                let out_size = std::fs::metadata(&dest_path).map(|m| m.len()).unwrap_or(0);
                 let out_name = dest_path
                     .file_name()
                     .map(|n| n.to_string_lossy().to_string())
@@ -1109,7 +981,7 @@ pub async fn start_conversion(
                         total_files,
                         percent: 100.0,
                         overall_percent: ((file_index as f64) / (total_files as f64)) * 100.0,
-                        speed: speed_str,
+                        speed: ff_prog.speed,
                         eta: "00:00".to_string(),
                         status: "file_completed".to_string(),
                         message: format!("Converted to {target_label}"),

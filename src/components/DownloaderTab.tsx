@@ -290,6 +290,60 @@ export const DownloaderTab: React.FC<DownloaderTabProps> = ({
     videoFormats.some((vf) => vf.id === id),
   );
 
+  const renderFormatGroup = (
+    title: string,
+    icon: React.ReactNode,
+    formats: typeof DOWNLOAD_FORMATS,
+    gridClassName: string,
+    wrapperClassName?: string,
+  ) => (
+    <div className={wrapperClassName}>
+      <div className="mb-1.5 flex items-center gap-1.5 text-[11px] font-medium text-[#94A3B8]">
+        {icon}
+        <span>{title}</span>
+      </div>
+      <div className={gridClassName}>
+        {formats.map((fmt) => {
+          const selected = selectedFormats.includes(fmt.id);
+          return (
+            <button
+              key={fmt.id}
+              type="button"
+              onClick={() => toggleFormat(fmt.id)}
+              className={`group flex cursor-pointer items-center justify-between rounded-lg border px-3 py-2.5 text-left transition-all duration-150 ${
+                selected
+                  ? "kaiju-pill-active text-[#F1F5F9]"
+                  : "border-[#2A303C] bg-[#222730] text-[#94A3B8] hover:border-[#00F0B5]/70 hover:text-[#F1F5F9]"
+              }`}
+            >
+              <div className="min-w-0 pr-2">
+                <div
+                  className={`font-mono text-xs font-bold ${
+                    selected ? "text-[#00F0B5]" : "text-[#F1F5F9]"
+                  }`}
+                >
+                  {fmt.label}
+                </div>
+                <div className="truncate text-[11px] text-[#94A3B8]">
+                  {fmt.sublabel}
+                </div>
+              </div>
+              <span
+                className={`flex h-4 w-4 shrink-0 items-center justify-center rounded border transition ${
+                  selected
+                    ? "border-[#00F0B5] bg-[#00F0B5] text-[#121417]"
+                    : "border-[#2A303C] bg-[#1A1E24] group-hover:border-[#00F0B5]/60"
+                }`}
+              >
+                {selected && <Check className="h-3 w-3 stroke-3" />}
+              </span>
+            </button>
+          );
+        })}
+      </div>
+    </div>
+  );
+
   return (
     <div className="space-y-4">
       {/* 1. URL Input Card */}
@@ -643,98 +697,21 @@ export const DownloaderTab: React.FC<DownloaderTabProps> = ({
         </div>
 
         {/* Video Format Chips */}
-        <div className="mb-3">
-          <div className="mb-1.5 flex items-center gap-1.5 text-[11px] font-medium text-[#94A3B8]">
-            <Film className="h-3.5 w-3.5 text-[#00F0B5]" />
-            <span>Video Containers</span>
-          </div>
-          <div className="grid grid-cols-[repeat(auto-fit,minmax(190px,1fr))] gap-2">
-            {videoFormats.map((fmt) => {
-              const selected = selectedFormats.includes(fmt.id);
-              return (
-                <button
-                  key={fmt.id}
-                  type="button"
-                  onClick={() => toggleFormat(fmt.id)}
-                  className={`group flex cursor-pointer items-center justify-between rounded-lg border px-3 py-2.5 text-left transition-all duration-150 ${
-                    selected
-                      ? "kaiju-pill-active text-[#F1F5F9]"
-                      : "border-[#2A303C] bg-[#222730] text-[#94A3B8] hover:border-[#00F0B5]/70 hover:text-[#F1F5F9]"
-                  }`}
-                >
-                  <div className="min-w-0 pr-2">
-                    <div
-                      className={`font-mono text-xs font-bold ${
-                        selected ? "text-[#00F0B5]" : "text-[#F1F5F9]"
-                      }`}
-                    >
-                      {fmt.label}
-                    </div>
-                    <div className="truncate text-[11px] text-[#94A3B8]">
-                      {fmt.sublabel}
-                    </div>
-                  </div>
-                  <span
-                    className={`flex h-4 w-4 shrink-0 items-center justify-center rounded border transition ${
-                      selected
-                        ? "border-[#00F0B5] bg-[#00F0B5] text-[#121417]"
-                        : "border-[#2A303C] bg-[#1A1E24] group-hover:border-[#00F0B5]/60"
-                    }`}
-                  >
-                    {selected && <Check className="h-3 w-3 stroke-3" />}
-                  </span>
-                </button>
-              );
-            })}
-          </div>
-        </div>
+        {renderFormatGroup(
+          "Video Containers",
+          <Film className="h-3.5 w-3.5 text-[#00F0B5]" />,
+          videoFormats,
+          "grid grid-cols-[repeat(auto-fit,minmax(190px,1fr))] gap-2",
+          "mb-3",
+        )}
 
         {/* Audio Extraction Chips */}
-        <div>
-          <div className="mb-1.5 flex items-center gap-1.5 text-[11px] font-medium text-[#94A3B8]">
-            <Music className="h-3.5 w-3.5 text-[#00F0B5]" />
-            <span>Audio Extractions</span>
-          </div>
-          <div className="grid grid-cols-[repeat(auto-fit,minmax(180px,1fr))] gap-2">
-            {audioFormats.map((fmt) => {
-              const selected = selectedFormats.includes(fmt.id);
-              return (
-                <button
-                  key={fmt.id}
-                  type="button"
-                  onClick={() => toggleFormat(fmt.id)}
-                  className={`group flex cursor-pointer items-center justify-between rounded-lg border px-3 py-2.5 text-left transition-all duration-150 ${
-                    selected
-                      ? "kaiju-pill-active text-[#F1F5F9]"
-                      : "border-[#2A303C] bg-[#222730] text-[#94A3B8] hover:border-[#00F0B5]/70 hover:text-[#F1F5F9]"
-                  }`}
-                >
-                  <div className="min-w-0 pr-2">
-                    <div
-                      className={`font-mono text-xs font-bold ${
-                        selected ? "text-[#00F0B5]" : "text-[#F1F5F9]"
-                      }`}
-                    >
-                      {fmt.label}
-                    </div>
-                    <div className="truncate text-[11px] text-[#94A3B8]">
-                      {fmt.sublabel}
-                    </div>
-                  </div>
-                  <span
-                    className={`flex h-4 w-4 shrink-0 items-center justify-center rounded border transition ${
-                      selected
-                        ? "border-[#00F0B5] bg-[#00F0B5] text-[#121417]"
-                        : "border-[#2A303C] bg-[#1A1E24] group-hover:border-[#00F0B5]/60"
-                    }`}
-                  >
-                    {selected && <Check className="h-3 w-3 stroke-3" />}
-                  </span>
-                </button>
-              );
-            })}
-          </div>
-        </div>
+        {renderFormatGroup(
+          "Audio Extractions",
+          <Music className="h-3.5 w-3.5 text-[#00F0B5]" />,
+          audioFormats,
+          "grid grid-cols-[repeat(auto-fit,minmax(180px,1fr))] gap-2",
+        )}
 
         {/* Action & Live Telemetry Bar */}
         <div className="mt-4 flex flex-wrap items-center justify-between gap-3 border-t border-[#2A303C] pt-4">

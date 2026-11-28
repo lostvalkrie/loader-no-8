@@ -2,9 +2,10 @@ use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, OnceLock};
-use tokio::process::Command;
-use tokio::sync::{Mutex, Notify};
 use tauri::{AppHandle, Manager, State};
+use tokio::io::{AsyncBufReadExt, BufReader};
+use tokio::process::{Child, Command};
+use tokio::sync::{mpsc, Mutex};
 
 use crate::models::{AppSettings, DependencyStatus, YtDlpUpdateResult};
 
@@ -132,15 +133,88 @@ pub fn silent_command(program: &str) -> Command {
     silent_command_path(&resolved)
 }
 
+pub fn spawn_process_line_reader(child: &mut Child) -> mpsc::UnboundedReceiver<(bool, String)> {
+    let (tx, rx) = mpsc::unbounded_channel::<(bool, String)>();
+
+    if let Some(stdout) = child.stdout.take() {
+        let tx_out = tx.clone();
+        tokio::spawn(async move {
+            let mut lines = BufReader::new(stdout).lines();
+            while let Ok(Some(line)) = lines.next_line().await {
+                let _ = tx_out.send((false, line));
+            }
+        });
+    }
+
+    if let Some(stderr) = child.stderr.take() {
+        let tx_err = tx.clone();
+        tokio::spawn(async move {
+            let mut lines = BufReader::new(stderr).lines();
+            while let Ok(Some(line)) = lines.next_line().await {
+                let _ = tx_err.send((true, line));
+            }
+        });
+    }
+
+    rx
+}
+
+pub struct FfmpegProgressState {
+    pub out_time_secs: f64,
+    pub speed: String,
+}
+
+impl FfmpegProgressState {
+    pub fn new(initial_speed: &str) -> Self {
+        Self {
+            out_time_secs: 0.0,
+            speed: initial_speed.to_string(),
+        }
+    }
+
+    pub fn feed_line(&mut self, line: &str) -> bool {
+        let Some((key, val)) = line.split_once('=') else {
+            return false;
+        };
+        let key = key.trim();
+        let val = val.trim();
+        match key {
+            "out_time_us" | "out_time_ms" => {
+                if let Ok(us) = val.parse::<f64>() {
+                    if us >= 0.0 {
+                        self.out_time_secs = us / 1_000_000.0;
+                    }
+                }
+                false
+            }
+            "speed" => {
+                if !val.is_empty() && val != "N/A" {
+                    self.speed = val.to_string();
+                }
+                false
+            }
+            "progress" => val == "continue",
+            _ => false,
+        }
+    }
+}
+
+pub fn move_staged_file(src_file: &Path, dest_path: &Path) -> Result<u64, String> {
+    if std::fs::rename(src_file, dest_path).is_err() {
+        std::fs::copy(src_file, dest_path)
+            .map_err(|e| format!("Failed moving file to output folder: {e}"))?;
+        let _ = std::fs::remove_file(src_file);
+    }
+    Ok(std::fs::metadata(dest_path).map(|m| m.len()).unwrap_or(0))
+}
+
 /// Manages active child processes and cancellation triggers for downloads and conversions.
 pub struct ProcessManager {
     pub download_cancelled: AtomicBool,
     pub download_pid: Mutex<Option<u32>>,
-    pub download_notify: Notify,
 
     pub convert_cancelled: AtomicBool,
     pub convert_pid: Mutex<Option<u32>>,
-    pub convert_notify: Notify,
 }
 
 impl ProcessManager {
@@ -148,16 +222,13 @@ impl ProcessManager {
         Self {
             download_cancelled: AtomicBool::new(false),
             download_pid: Mutex::new(None),
-            download_notify: Notify::new(),
             convert_cancelled: AtomicBool::new(false),
             convert_pid: Mutex::new(None),
-            convert_notify: Notify::new(),
         }
     }
 
     pub async fn cancel_download_tree(&self) {
         self.download_cancelled.store(true, Ordering::SeqCst);
-        self.download_notify.notify_waiters();
         let pid_opt = *self.download_pid.lock().await;
         if let Some(pid) = pid_opt {
             kill_process_tree(pid).await;
@@ -166,7 +237,6 @@ impl ProcessManager {
 
     pub async fn cancel_convert_tree(&self) {
         self.convert_cancelled.store(true, Ordering::SeqCst);
-        self.convert_notify.notify_waiters();
         let pid_opt = *self.convert_pid.lock().await;
         if let Some(pid) = pid_opt {
             kill_process_tree(pid).await;
@@ -374,7 +444,12 @@ async fn check_path_version(bin_path: &Path, args: &[&str]) -> Option<String> {
     let first_line = stdout.lines().next().unwrap_or("").trim().to_string();
     if first_line.is_empty() {
         let stderr = String::from_utf8_lossy(&output.stderr);
-        let fallback = stderr.lines().next().unwrap_or("installed").trim().to_string();
+        let fallback = stderr
+            .lines()
+            .next()
+            .unwrap_or("installed")
+            .trim()
+            .to_string();
         Some(fallback)
     } else {
         Some(first_line)
@@ -401,7 +476,10 @@ fn detect_platform_id() -> String {
     {
         if let Ok(os_release) = std::fs::read_to_string("/etc/os-release") {
             let lower = os_release.to_lowercase();
-            if lower.contains("id=arch") || lower.contains("id_like=arch") || lower.contains("id_like=\"arch\"") {
+            if lower.contains("id=arch")
+                || lower.contains("id_like=arch")
+                || lower.contains("id_like=\"arch\"")
+            {
                 return "arch".to_string();
             }
         }
@@ -422,8 +500,12 @@ async fn sync_bundled_yt_dlp_if_newer() {
         return;
     }
 
-    let local_mtime = std::fs::metadata(&local_exe).and_then(|m| m.modified()).ok();
-    let bundled_mtime = std::fs::metadata(&bundled_exe).and_then(|m| m.modified()).ok();
+    let local_mtime = std::fs::metadata(&local_exe)
+        .and_then(|m| m.modified())
+        .ok();
+    let bundled_mtime = std::fs::metadata(&bundled_exe)
+        .and_then(|m| m.modified())
+        .ok();
     let should_compare = match (bundled_mtime, local_mtime) {
         (Some(b), Some(l)) => b > l,
         _ => false,
@@ -498,10 +580,7 @@ pub async fn set_output_dir(app: AppHandle, output_dir: String) -> Result<AppSet
 pub async fn open_folder(path: String) -> Result<(), String> {
     let target = PathBuf::from(path.trim());
     let dir_to_open = if target.is_file() {
-        target
-            .parent()
-            .map(|p| p.to_path_buf())
-            .unwrap_or(target)
+        target.parent().map(|p| p.to_path_buf()).unwrap_or(target)
     } else {
         if !target.exists() {
             std::fs::create_dir_all(&target)
@@ -593,7 +672,10 @@ async fn fetch_latest_yt_dlp_tag() -> Result<String, String> {
 
     if !output.status.success() {
         let err = String::from_utf8_lossy(&output.stderr);
-        return Err(format!("Unable to reach GitHub for yt-dlp update: {}", err.trim()));
+        return Err(format!(
+            "Unable to reach GitHub for yt-dlp update: {}",
+            err.trim()
+        ));
     }
 
     let headers = String::from_utf8_lossy(&output.stdout);
@@ -661,17 +743,19 @@ pub async fn update_yt_dlp(
                     message: "Skipped auto-update while a download is active.".to_string(),
                 });
             }
-            return Err("Cannot update yt-dlp while a download is active. Cancel the download first.".to_string());
+            return Err(
+                "Cannot update yt-dlp while a download is active. Cancel the download first."
+                    .to_string(),
+            );
         }
 
         let latest_tag = fetch_latest_yt_dlp_tag().await?;
         let _ = std::fs::write(&stamp_path, now_unix_secs().to_string());
 
         if let Some(ref cur) = current_version {
-            if let (Some(latest_parts), Some(cur_parts)) = (
-                parse_yt_dlp_version(&latest_tag),
-                parse_yt_dlp_version(cur),
-            ) {
+            if let (Some(latest_parts), Some(cur_parts)) =
+                (parse_yt_dlp_version(&latest_tag), parse_yt_dlp_version(cur))
+            {
                 if latest_parts <= cur_parts {
                     return Ok(YtDlpUpdateResult {
                         status: "up_to_date".to_string(),
@@ -748,12 +832,25 @@ pub async fn update_yt_dlp(
 
 #[cfg(test)]
 mod tests {
-    use super::parse_yt_dlp_version;
+    use super::{parse_yt_dlp_version, FfmpegProgressState};
 
     #[test]
     fn compares_yt_dlp_versions() {
         assert!(parse_yt_dlp_version("2026.11.23") > parse_yt_dlp_version("2026.11.20"));
         assert!(parse_yt_dlp_version("2026.11.23.1") > parse_yt_dlp_version("2026.11.23"));
         assert_eq!(parse_yt_dlp_version(""), None);
+    }
+
+    #[test]
+    fn parses_ffmpeg_progress_lines() {
+        let mut prog = FfmpegProgressState::new("--");
+        assert!(!prog.feed_line("out_time_us=1500000"));
+        assert_eq!(prog.out_time_secs, 1.5);
+        assert!(!prog.feed_line("speed=2.4x"));
+        assert_eq!(prog.speed, "2.4x");
+        assert!(!prog.feed_line("speed=N/A"));
+        assert_eq!(prog.speed, "2.4x");
+        assert!(prog.feed_line("progress=continue"));
+        assert!(!prog.feed_line("progress=end"));
     }
 }

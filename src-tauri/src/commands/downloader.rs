@@ -6,16 +6,14 @@ use std::sync::Arc;
 use std::time::Instant;
 use serde_json::Value;
 use tauri::{AppHandle, Emitter, State};
-use tokio::io::{AsyncBufReadExt, BufReader};
-use tokio::sync::mpsc;
-
 use crate::models::{
     DownloadBatchResult, DownloadProgressEvent, DownloadRequest, MediaMetadata, ResolutionOption,
     SavedFileRecord,
 };
 use crate::utils::{
     bundled_ffmpeg_dir, create_staging_dir, format_duration, format_eta_seconds,
-    resolve_unique_output_path, silent_command, silent_command_path, ProcessManager,
+    move_staged_file, resolve_unique_output_path, silent_command, silent_command_path,
+    spawn_process_line_reader, FfmpegProgressState, ProcessManager,
 };
 
 pub fn format_display_label(format_id: &str) -> &'static str {
@@ -747,32 +745,9 @@ async fn transcode_to_compatible_mp4(
         *pid_guard = child.id();
     }
 
-    let (tx, mut rx) = mpsc::unbounded_channel::<(bool, String)>();
-
-    if let Some(stdout) = child.stdout.take() {
-        let tx_out = tx.clone();
-        tokio::spawn(async move {
-            let mut lines = BufReader::new(stdout).lines();
-            while let Ok(Some(line)) = lines.next_line().await {
-                let _ = tx_out.send((false, line));
-            }
-        });
-    }
-
-    if let Some(stderr) = child.stderr.take() {
-        let tx_err = tx.clone();
-        tokio::spawn(async move {
-            let mut lines = BufReader::new(stderr).lines();
-            while let Ok(Some(line)) = lines.next_line().await {
-                let _ = tx_err.send((true, line));
-            }
-        });
-    }
-    drop(tx);
-
+    let mut rx = spawn_process_line_reader(&mut child);
     let started_at = Instant::now();
-    let mut out_time_secs: f64 = 0.0;
-    let mut speed_str = "FFmpeg".to_string();
+    let mut ff_prog = FfmpegProgressState::new("FFmpeg");
     let mut last_stderr = String::new();
 
     while let Some((is_err, line)) = rx.recv().await {
@@ -791,64 +766,43 @@ async fn transcode_to_compatible_mp4(
             continue;
         }
 
-        if let Some((key, val)) = trimmed.split_once('=') {
-            match key.trim() {
-                "out_time_us" | "out_time_ms" => {
-                    if let Ok(us) = val.trim().parse::<f64>() {
-                        if us >= 0.0 {
-                            out_time_secs = us / 1_000_000.0;
-                        }
-                    }
-                }
-                "speed" => {
-                    let v = val.trim();
-                    if !v.is_empty() && v != "N/A" {
-                        speed_str = v.to_string();
-                    }
-                }
-                "progress" if val.trim() == "continue" => {
-                    let encode_ratio = match duration_secs {
-                        Some(d) if d > 0.0 => (out_time_secs / d).clamp(0.0, 0.99),
-                        _ => 0.5,
-                    };
-                    // Map transcode progress across 65%..99.5% of the MP4 step
-                    let step_pct = 65.0 + encode_ratio * 34.5;
-                    let overall = (((format_index - 1) as f64 + (step_pct / 100.0))
-                        / (total_formats as f64))
-                        * 100.0;
+        if ff_prog.feed_line(trimmed) {
+            let encode_ratio = match duration_secs {
+                Some(d) if d > 0.0 => (ff_prog.out_time_secs / d).clamp(0.0, 0.99),
+                _ => 0.5,
+            };
+            // Map transcode progress across 65%..99.5% of the MP4 step
+            let step_pct = 65.0 + encode_ratio * 34.5;
+            let overall =
+                (((format_index - 1) as f64 + (step_pct / 100.0)) / (total_formats as f64)) * 100.0;
 
-                    let eta = if encode_ratio > 0.03 {
-                        let elapsed = started_at.elapsed().as_secs_f64();
-                        let est_total = elapsed / encode_ratio;
-                        format_eta_seconds((est_total - elapsed).max(0.0))
-                    } else {
-                        "--:--".to_string()
-                    };
+            let eta = if encode_ratio > 0.03 {
+                let elapsed = started_at.elapsed().as_secs_f64();
+                let est_total = elapsed / encode_ratio;
+                format_eta_seconds((est_total - elapsed).max(0.0))
+            } else {
+                "--:--".to_string()
+            };
 
-                    let _ = app.emit(
-                        "download-progress",
-                        DownloadProgressEvent {
-                            job_id: job_id.to_string(),
-                            format_id: "mp4".to_string(),
-                            format_label: format_label.to_string(),
-                            format_index,
-                            total_formats,
-                            percent: step_pct,
-                            overall_percent: overall.clamp(0.0, 99.5),
-                            speed: speed_str.clone(),
-                            eta,
-                            downloaded_bytes: None,
-                            total_bytes: None,
-                            status: "postprocessing".to_string(),
-                            message: format!(
-                                "Transcoding H.264 / AAC ({format_index}/{total_formats})..."
-                            ),
-                            output_path: None,
-                        },
-                    );
-                }
-                _ => {}
-            }
+            let _ = app.emit(
+                "download-progress",
+                DownloadProgressEvent {
+                    job_id: job_id.to_string(),
+                    format_id: "mp4".to_string(),
+                    format_label: format_label.to_string(),
+                    format_index,
+                    total_formats,
+                    percent: step_pct,
+                    overall_percent: overall.clamp(0.0, 99.5),
+                    speed: ff_prog.speed.clone(),
+                    eta,
+                    downloaded_bytes: None,
+                    total_bytes: None,
+                    status: "postprocessing".to_string(),
+                    message: format!("Transcoding H.264 / AAC ({format_index}/{total_formats})..."),
+                    output_path: None,
+                },
+            );
         }
     }
 
@@ -1007,15 +961,14 @@ pub async fn start_download(
             .unwrap_or(&pin.title);
         let dest_path = resolve_unique_output_path(&output_dir, raw_stem, ext, Some("pin"), false);
 
-        if std::fs::rename(&temp_file, &dest_path).is_err() {
-            std::fs::copy(&temp_file, &dest_path).map_err(|e| {
+        let size_bytes = match move_staged_file(&temp_file, &dest_path) {
+            Ok(bytes) => bytes,
+            Err(err) => {
                 let _ = std::fs::remove_dir_all(&temp_dir);
-                format!("Failed moving Pinterest image to output folder: {e}")
-            })?;
-        }
+                return Err(err);
+            }
+        };
         let _ = std::fs::remove_dir_all(&temp_dir);
-
-        let size_bytes = std::fs::metadata(&dest_path).map(|m| m.len()).unwrap_or(0);
         let file_name = dest_path
             .file_name()
             .map(|n| n.to_string_lossy().to_string())
@@ -1127,28 +1080,7 @@ pub async fn start_download(
             *pid_guard = child.id();
         }
 
-        let (tx, mut rx) = mpsc::unbounded_channel::<(bool, String)>();
-
-        if let Some(stdout) = child.stdout.take() {
-            let tx_out = tx.clone();
-            tokio::spawn(async move {
-                let mut lines = BufReader::new(stdout).lines();
-                while let Ok(Some(line)) = lines.next_line().await {
-                    let _ = tx_out.send((false, line));
-                }
-            });
-        }
-
-        if let Some(stderr) = child.stderr.take() {
-            let tx_err = tx.clone();
-            tokio::spawn(async move {
-                let mut lines = BufReader::new(stderr).lines();
-                while let Ok(Some(line)) = lines.next_line().await {
-                    let _ = tx_err.send((true, line));
-                }
-            });
-        }
-        drop(tx);
+        let mut rx = spawn_process_line_reader(&mut child);
 
         let mut last_stderr = String::new();
         let mut current_percent: f64 = 0.0;
@@ -1414,16 +1346,7 @@ pub async fn start_download(
                             force_h264_suffix,
                         );
 
-                        if std::fs::rename(&src_file, &dest_path).is_err() {
-                            std::fs::copy(&src_file, &dest_path).map_err(|e| {
-                                format!("Failed moving file to output folder: {e}")
-                            })?;
-                            let _ = std::fs::remove_file(&src_file);
-                        }
-
-                        let size_bytes = std::fs::metadata(&dest_path)
-                            .map(|m| m.len())
-                            .unwrap_or(0);
+                        let size_bytes = move_staged_file(&src_file, &dest_path)?;
                         let file_name = dest_path
                             .file_name()
                             .map(|n| n.to_string_lossy().to_string())

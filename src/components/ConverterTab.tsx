@@ -221,8 +221,7 @@ export const ConverterTab: React.FC<ConverterTabProps> = ({
   };
 
   const handleStartBatch = async () => {
-    const runnable = files.filter((f) => f.status !== "converting");
-    if (runnable.length === 0) return;
+    if (files.length === 0 || isConverting) return;
 
     const batchId = crypto.randomUUID();
     activeBatchIdRef.current = batchId;
