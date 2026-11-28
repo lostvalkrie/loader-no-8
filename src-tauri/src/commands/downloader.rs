@@ -15,7 +15,7 @@ use crate::models::{
 };
 use crate::utils::{
     bundled_ffmpeg_dir, create_staging_dir, format_duration, format_eta_seconds,
-    resolve_unique_output_path, silent_command, ProcessManager,
+    resolve_unique_output_path, silent_command, silent_command_path, ProcessManager,
 };
 
 pub fn format_display_label(format_id: &str) -> &'static str {
@@ -48,6 +48,264 @@ fn format_collision_suffix(format_id: &str) -> &'static str {
     }
 }
 
+
+fn curl_binary() -> &'static Path {
+    #[cfg(target_os = "windows")]
+    {
+        Path::new("curl.exe")
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        Path::new("curl")
+    }
+}
+
+fn is_pinterest_shortlink(url: &str) -> bool {
+    let lower = url.trim().to_ascii_lowercase();
+    lower.starts_with("https://pin.it/") || lower.starts_with("http://pin.it/")
+}
+
+fn is_pinterest_host(url: &str) -> bool {
+    let lower = url.trim().to_ascii_lowercase();
+    let without_scheme = lower
+        .strip_prefix("https://")
+        .or_else(|| lower.strip_prefix("http://"))
+        .unwrap_or("");
+    let host = without_scheme.split('/').next().unwrap_or("");
+    let host = host.split(':').next().unwrap_or("");
+    host == "pinterest.com"
+        || host.ends_with(".pinterest.com")
+        || host.contains(".pinterest.")
+        || host.starts_with("pinterest.")
+}
+
+fn extract_pinterest_pin_id(url: &str) -> Option<String> {
+    if !is_pinterest_host(url) {
+        return None;
+    }
+    let idx = url.find("/pin/")?;
+    let after = &url[idx + 5..];
+    let segment = after.split(['/', '?', '#']).next().unwrap_or("");
+    if segment.is_empty() {
+        return None;
+    }
+    let candidate = segment.rsplit("--").next().unwrap_or(segment);
+    if !candidate.is_empty() && candidate.chars().all(|c| c.is_ascii_digit()) {
+        Some(candidate.to_string())
+    } else {
+        None
+    }
+}
+
+async fn resolve_pinterest_url(raw_url: &str) -> String {
+    let trimmed = raw_url.trim();
+    if !is_pinterest_shortlink(trimmed) {
+        return trimmed.to_string();
+    }
+
+    let null_sink = if cfg!(target_os = "windows") {
+        "NUL"
+    } else {
+        "/dev/null"
+    };
+
+    if let Ok(output) = silent_command_path(curl_binary())
+        .args([
+            "-sIL",
+            "--max-time",
+            "10",
+            "-o",
+            null_sink,
+            "-w",
+            "%{url_effective}",
+            trimmed,
+        ])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .output()
+        .await
+    {
+        if output.status.success() {
+            let effective = String::from_utf8_lossy(&output.stdout).trim().to_string();
+            if effective.starts_with("http://") || effective.starts_with("https://") {
+                return effective;
+            }
+        }
+    }
+
+    trimmed.to_string()
+}
+
+#[derive(Debug, Clone)]
+struct PinterestImagePin {
+    pin_id: String,
+    title: String,
+    uploader: Option<String>,
+    image_url: String,
+    width: Option<u64>,
+    height: Option<u64>,
+}
+
+async fn fetch_pinterest_pin_json(pin_id: &str) -> Result<Value, String> {
+    let payload = serde_json::json!({
+        "options": {
+            "field_set_key": "unauth_react_main_pin",
+            "id": pin_id,
+        }
+    })
+    .to_string();
+
+    let output = silent_command_path(curl_binary())
+        .args([
+            "-sS",
+            "-G",
+            "--max-time",
+            "12",
+            "https://www.pinterest.com/resource/PinResource/get/",
+            "--data-urlencode",
+            &format!("data={payload}"),
+            "-H",
+            "X-Pinterest-PWS-Handler: www/[username].js",
+        ])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .output()
+        .await
+        .map_err(|e| format!("Failed to query Pinterest metadata: {e}"))?;
+
+    if !output.status.success() {
+        let err = String::from_utf8_lossy(&output.stderr);
+        return Err(format!("Pinterest request failed: {}", err.trim()));
+    }
+
+    let parsed: Value = serde_json::from_slice(&output.stdout)
+        .map_err(|e| format!("Failed to parse Pinterest JSON: {e}"))?;
+
+    parsed
+        .get("resource_response")
+        .and_then(|r| r.get("data"))
+        .filter(|d| !d.is_null())
+        .cloned()
+        .ok_or_else(|| "Pinterest returned no pin data (the pin may be private or unavailable).".to_string())
+}
+
+fn parse_pinterest_image_pin(pin_id: &str, data: &Value) -> Option<PinterestImagePin> {
+    let has_videos = data
+        .get("videos")
+        .and_then(|v| v.get("video_list"))
+        .and_then(|vl| vl.as_object())
+        .map(|obj| !obj.is_empty())
+        .unwrap_or(false);
+    let has_story_video = data
+        .get("story_pin_data")
+        .and_then(|s| s.get("pages"))
+        .and_then(|p| p.as_array())
+        .map(|pages| {
+            pages.iter().any(|page| {
+                page.get("blocks")
+                    .and_then(|b| b.as_array())
+                    .map(|blocks| {
+                        blocks.iter().any(|blk| {
+                            blk.get("video")
+                                .and_then(|v| v.get("video_list"))
+                                .and_then(|vl| vl.as_object())
+                                .map(|obj| !obj.is_empty())
+                                .unwrap_or(false)
+                        })
+                    })
+                    .unwrap_or(false)
+            })
+        })
+        .unwrap_or(false);
+
+    if has_videos || has_story_video {
+        return None;
+    }
+
+    let images = data.get("images")?.as_object()?;
+    let img_obj = images
+        .get("orig")
+        .or_else(|| images.get("736x"))
+        .or_else(|| images.get("564x"))
+        .or_else(|| images.values().next())?;
+    let image_url = img_obj.get("url")?.as_str()?.trim().to_string();
+    if image_url.is_empty() {
+        return None;
+    }
+
+    let width = img_obj.get("width").and_then(|v| v.as_u64());
+    let height = img_obj.get("height").and_then(|v| v.as_u64());
+
+    let title = data
+        .get("title")
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .or_else(|| {
+            data.get("grid_title")
+                .and_then(|v| v.as_str())
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+        })
+        .or_else(|| {
+            data.get("seo_alt_text")
+                .and_then(|v| v.as_str())
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+        })
+        .map(|s| s.to_string())
+        .unwrap_or_else(|| format!("Pinterest Pin {pin_id}"));
+
+    let uploader = data
+        .get("closeup_attribution")
+        .and_then(|a| a.get("full_name"))
+        .and_then(|v| v.as_str())
+        .or_else(|| {
+            data.get("pinner")
+                .and_then(|p| p.get("full_name"))
+                .and_then(|v| v.as_str())
+        })
+        .or_else(|| {
+            data.get("pinner")
+                .and_then(|p| p.get("username"))
+                .and_then(|v| v.as_str())
+        })
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(|s| s.to_string());
+
+    Some(PinterestImagePin {
+        pin_id: pin_id.to_string(),
+        title,
+        uploader,
+        image_url,
+        width,
+        height,
+    })
+}
+
+async fn try_fetch_pinterest_image_pin(url: &str) -> Option<PinterestImagePin> {
+    let pin_id = extract_pinterest_pin_id(url)?;
+    let data = fetch_pinterest_pin_json(&pin_id).await.ok()?;
+    parse_pinterest_image_pin(&pin_id, &data)
+}
+
+fn image_ext_from_url(image_url: &str) -> &'static str {
+    let path_part = image_url.split(['?', '#']).next().unwrap_or(image_url);
+    let ext = path_part
+        .rsplit('.')
+        .next()
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    match ext.as_str() {
+        "png" => "png",
+        "gif" => "gif",
+        "webp" => "webp",
+        "jpeg" | "jpg" => "jpg",
+        _ => "jpg",
+    }
+}
+
 fn resolution_label_for_height(h: u32) -> String {
     match h {
         4320..=u32::MAX => format!("{h}p (8K)"),
@@ -67,6 +325,9 @@ pub async fn fetch_url_metadata(url: String) -> Result<MediaMetadata, String> {
         return Err("Please enter a valid media URL.".to_string());
     }
 
+    let resolved_url = resolve_pinterest_url(trimmed).await;
+    let trimmed = resolved_url.as_str();
+
     let output = silent_command("yt-dlp")
         .args([
             "--dump-json",
@@ -85,6 +346,32 @@ pub async fn fetch_url_metadata(url: String) -> Result<MediaMetadata, String> {
         })?;
 
     if !output.status.success() {
+        if let Some(pin) = try_fetch_pinterest_image_pin(trimmed).await {
+            let res_label = match (pin.width, pin.height) {
+                (Some(w), Some(h)) => format!("Original Image ({w}×{h})"),
+                _ => "Original Image".to_string(),
+            };
+            return Ok(MediaMetadata {
+                id: pin.pin_id,
+                url: trimmed.to_string(),
+                title: pin.title,
+                uploader: pin.uploader,
+                duration_secs: None,
+                duration_formatted: "IMAGE".to_string(),
+                thumbnail: Some(pin.image_url),
+                extractor: Some("Pinterest".to_string()),
+                view_count: None,
+                is_live: false,
+                resolutions: vec![ResolutionOption {
+                    id: "best".to_string(),
+                    label: res_label,
+                    height: pin.height.map(|h| h as u32),
+                    fps: None,
+                    approx_size_bytes: None,
+                }],
+            });
+        }
+
         let stderr = String::from_utf8_lossy(&output.stderr);
         let err_line = stderr
             .lines()
@@ -647,19 +934,130 @@ pub async fn start_download(
     state: State<'_, Arc<ProcessManager>>,
     request: DownloadRequest,
 ) -> Result<DownloadBatchResult, String> {
-    let url = request.url.trim().to_string();
-    if url.is_empty() {
+    let raw_url = request.url.trim().to_string();
+    if raw_url.is_empty() {
         return Err("URL cannot be empty.".to_string());
     }
     if request.formats.is_empty() {
         return Err("Select at least one output format.".to_string());
     }
 
+    let url = resolve_pinterest_url(&raw_url).await;
+
     let output_dir = PathBuf::from(request.output_dir.trim());
     std::fs::create_dir_all(&output_dir)
         .map_err(|e| format!("Failed to create output directory: {e}"))?;
 
     state.download_cancelled.store(false, Ordering::SeqCst);
+
+    if let Some(pin) = try_fetch_pinterest_image_pin(&url).await {
+        let ext = image_ext_from_url(&pin.image_url);
+        let format_label = format!("IMAGE ({})", ext.to_ascii_uppercase());
+        let _ = app.emit(
+            "download-progress",
+            DownloadProgressEvent {
+                job_id: request.job_id.clone(),
+                format_id: "image".to_string(),
+                format_label: format_label.clone(),
+                format_index: 1,
+                total_formats: 1,
+                percent: 15.0,
+                overall_percent: 15.0,
+                speed: "--".to_string(),
+                eta: "--:--".to_string(),
+                downloaded_bytes: None,
+                total_bytes: None,
+                status: "downloading".to_string(),
+                message: "Downloading Pinterest image...".to_string(),
+                output_path: None,
+            },
+        );
+
+        let temp_dir = create_staging_dir(&output_dir, "loader-no-8-pin")?;
+        let temp_file = temp_dir.join(format!("pin.{ext}"));
+        let dl_output = silent_command_path(curl_binary())
+            .args([
+                "-fL",
+                "--max-time",
+                "60",
+                "-o",
+                &temp_file.to_string_lossy(),
+                &pin.image_url,
+            ])
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .output()
+            .await
+            .map_err(|e| {
+                let _ = std::fs::remove_dir_all(&temp_dir);
+                format!("Failed to download Pinterest image: {e}")
+            })?;
+
+        if !dl_output.status.success() || !temp_file.exists() {
+            let _ = std::fs::remove_dir_all(&temp_dir);
+            let err = String::from_utf8_lossy(&dl_output.stderr);
+            return Err(format!("Pinterest image download failed: {}", err.trim()));
+        }
+
+        let raw_stem = request
+            .title
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or(&pin.title);
+        let dest_path = resolve_unique_output_path(&output_dir, raw_stem, ext, Some("pin"), false);
+
+        if std::fs::rename(&temp_file, &dest_path).is_err() {
+            std::fs::copy(&temp_file, &dest_path).map_err(|e| {
+                let _ = std::fs::remove_dir_all(&temp_dir);
+                format!("Failed moving Pinterest image to output folder: {e}")
+            })?;
+        }
+        let _ = std::fs::remove_dir_all(&temp_dir);
+
+        let size_bytes = std::fs::metadata(&dest_path).map(|m| m.len()).unwrap_or(0);
+        let file_name = dest_path
+            .file_name()
+            .map(|n| n.to_string_lossy().to_string())
+            .unwrap_or_default();
+        let file_path_str = dest_path.to_string_lossy().to_string();
+
+        let saved = SavedFileRecord {
+            item_id: format!("{}-image", request.job_id),
+            format_id: "image".to_string(),
+            format_label: format_label.clone(),
+            file_name,
+            file_path: file_path_str.clone(),
+            size_bytes,
+        };
+
+        let _ = app.emit(
+            "download-progress",
+            DownloadProgressEvent {
+                job_id: request.job_id.clone(),
+                format_id: "image".to_string(),
+                format_label,
+                format_index: 1,
+                total_formats: 1,
+                percent: 100.0,
+                overall_percent: 100.0,
+                speed: "Done".to_string(),
+                eta: "00:00".to_string(),
+                downloaded_bytes: Some(size_bytes),
+                total_bytes: Some(size_bytes),
+                status: "completed".to_string(),
+                message: "Saved Pinterest image.".to_string(),
+                output_path: Some(file_path_str),
+            },
+        );
+
+        return Ok(DownloadBatchResult {
+            job_id: request.job_id,
+            saved_files: vec![saved],
+            cancelled: false,
+            errors: Vec::new(),
+        });
+    }
 
     // Ensure "original" always executes before "mp4" if both are selected so the
     // untouched Original keeps its native filename and MP4 appends "_h264.mp4" if needed.
@@ -1144,4 +1542,37 @@ pub async fn start_download(
 pub async fn cancel_download(state: State<'_, Arc<ProcessManager>>) -> Result<(), String> {
     state.cancel_download_tree().await;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{extract_pinterest_pin_id, image_ext_from_url};
+
+    #[test]
+    fn parses_pinterest_pin_ids() {
+        assert_eq!(
+            extract_pinterest_pin_id("https://www.pinterest.com/pin/664281013778109217/"),
+            Some("664281013778109217".to_string())
+        );
+        assert_eq!(
+            extract_pinterest_pin_id("https://ru.pinterest.com/pin/my-cool-pin--2885187256207927/?mt=login"),
+            Some("2885187256207927".to_string())
+        );
+        assert_eq!(
+            extract_pinterest_pin_id("https://www.youtube.com/watch?v=dQw4w9WgXcQ"),
+            None
+        );
+    }
+
+    #[test]
+    fn detects_image_extensions() {
+        assert_eq!(
+            image_ext_from_url("https://i.pinimg.com/originals/51/22/2f/test.png?foo=1"),
+            "png"
+        );
+        assert_eq!(
+            image_ext_from_url("https://i.pinimg.com/originals/ab/cd/ef/anim.gif"),
+            "gif"
+        );
+    }
 }
