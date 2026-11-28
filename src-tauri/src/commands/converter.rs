@@ -277,7 +277,7 @@ fn push_raster_image_args(
     args.extend(["-f".into(), "image2".into()]);
 }
 
-fn build_ffmpeg_conversion_args(
+pub(crate) fn build_ffmpeg_conversion_args(
     input_path: &str,
     temp_output_path: &Path,
     target_format: &str,

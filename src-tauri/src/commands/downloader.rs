@@ -1404,18 +1404,47 @@ pub async fn start_download(
     state.download_cancelled.store(false, Ordering::SeqCst);
 
     if let Some(pin) = try_fetch_pinterest_image_pin(&url).await {
+        let mut image_targets: Vec<&str> = Vec::new();
+        for fmt in &request.formats {
+            let mapped = match fmt.as_str() {
+                "img_original" | "original" => Some("original"),
+                "img_png" | "png" => Some("png"),
+                "img_jpg" | "jpg" => Some("jpg"),
+                "img_webp" | "webp" => Some("webp"),
+                "img_ico" | "ico" => Some("ico"),
+                _ => None,
+            };
+            if let Some(m) = mapped {
+                if !image_targets.contains(&m) {
+                    image_targets.push(m);
+                }
+            }
+        }
+        if image_targets.is_empty() {
+            image_targets.push("original");
+        }
+
         let ext = image_ext_from_url(&pin.image_url);
-        let format_label = format!("IMAGE ({})", ext.to_ascii_uppercase());
+        let total_img_formats = image_targets.len();
+        let first_label = match image_targets[0] {
+            "original" => format!("IMAGE ({})", ext.to_ascii_uppercase()),
+            other => other.to_ascii_uppercase(),
+        };
+
         let _ = app.emit(
             "download-progress",
             DownloadProgressEvent {
                 job_id: request.job_id.clone(),
-                format_id: "image".to_string(),
-                format_label: format_label.clone(),
+                format_id: request
+                    .formats
+                    .first()
+                    .cloned()
+                    .unwrap_or_else(|| "image".to_string()),
+                format_label: first_label,
                 format_index: 1,
-                total_formats: 1,
+                total_formats: total_img_formats,
                 percent: 15.0,
-                overall_percent: 15.0,
+                overall_percent: 15.0 / (total_img_formats as f64),
                 speed: "--".to_string(),
                 eta: "--:--".to_string(),
                 downloaded_bytes: None,
@@ -1458,56 +1487,132 @@ pub async fn start_download(
             .map(str::trim)
             .filter(|s| !s.is_empty())
             .unwrap_or(&pin.title);
-        let dest_path = resolve_unique_output_path(&output_dir, raw_stem, ext, Some("pin"), false);
 
-        let size_bytes = match move_staged_file(&temp_file, &dest_path) {
-            Ok(bytes) => bytes,
-            Err(err) => {
+        let mut img_saved: Vec<SavedFileRecord> = Vec::new();
+        let mut img_errors: Vec<String> = Vec::new();
+
+        for (idx, target) in image_targets.iter().enumerate() {
+            if state.download_cancelled.load(Ordering::SeqCst) {
                 let _ = std::fs::remove_dir_all(&temp_dir);
-                return Err(err);
+                return Ok(DownloadBatchResult {
+                    job_id: request.job_id,
+                    saved_files: img_saved,
+                    cancelled: true,
+                    errors: img_errors,
+                });
             }
-        };
+
+            let format_index = idx + 1;
+            let (out_ext, format_id, format_label) = match *target {
+                "original" => (
+                    ext,
+                    "img_original".to_string(),
+                    format!("IMAGE ({})", ext.to_ascii_uppercase()),
+                ),
+                other => (other, format!("img_{other}"), other.to_ascii_uppercase()),
+            };
+
+            let dest_path =
+                resolve_unique_output_path(&output_dir, raw_stem, out_ext, Some("pin"), false);
+
+            let size_res: Result<u64, String> = if *target == "original" || *target == ext {
+                std::fs::copy(&temp_file, &dest_path)
+                    .map(|_| std::fs::metadata(&dest_path).map(|m| m.len()).unwrap_or(0))
+                    .map_err(|e| format!("Failed saving image as {out_ext}: {e}"))
+            } else {
+                let staged_out = temp_dir.join(format!("converted_{idx}.{out_ext}"));
+                let ff_args = super::converter::build_ffmpeg_conversion_args(
+                    &temp_file.to_string_lossy(),
+                    &staged_out,
+                    target,
+                    "high",
+                    "image",
+                );
+                match silent_command("ffmpeg")
+                    .args(&ff_args)
+                    .stdout(Stdio::null())
+                    .stderr(Stdio::piped())
+                    .output()
+                    .await
+                {
+                    Ok(out) if out.status.success() && staged_out.is_file() => {
+                        move_staged_file(&staged_out, &dest_path)
+                    }
+                    Ok(out) => {
+                        let stderr_msg = String::from_utf8_lossy(&out.stderr);
+                        let msg = stderr_msg
+                            .lines()
+                            .rev()
+                            .find(|l| !l.trim().is_empty())
+                            .unwrap_or("FFmpeg image conversion failed")
+                            .trim();
+                        Err(format!("{format_label}: {msg}"))
+                    }
+                    Err(e) => Err(format!("{format_label}: Failed to start ffmpeg: {e}")),
+                }
+            };
+
+            match size_res {
+                Ok(size_bytes) => {
+                    let file_name = dest_path
+                        .file_name()
+                        .map(|n| n.to_string_lossy().to_string())
+                        .unwrap_or_default();
+                    let file_path_str = dest_path.to_string_lossy().to_string();
+                    img_saved.push(SavedFileRecord {
+                        item_id: format!("{}-{format_id}", request.job_id),
+                        format_id: format_id.clone(),
+                        format_label: format_label.clone(),
+                        file_name,
+                        file_path: file_path_str.clone(),
+                        size_bytes,
+                    });
+
+                    let overall = ((format_index as f64) / (total_img_formats as f64)) * 100.0;
+                    let status = if format_index == total_img_formats {
+                        "completed"
+                    } else {
+                        "format_completed"
+                    };
+                    let _ = app.emit(
+                        "download-progress",
+                        DownloadProgressEvent {
+                            job_id: request.job_id.clone(),
+                            format_id,
+                            format_label,
+                            format_index,
+                            total_formats: total_img_formats,
+                            percent: 100.0,
+                            overall_percent: overall,
+                            speed: "Done".to_string(),
+                            eta: "00:00".to_string(),
+                            downloaded_bytes: Some(size_bytes),
+                            total_bytes: Some(size_bytes),
+                            status: status.to_string(),
+                            message: if status == "completed" {
+                                if total_img_formats == 1 {
+                                    "Saved Pinterest image.".to_string()
+                                } else {
+                                    "Saved Pinterest image formats.".to_string()
+                                }
+                            } else {
+                                format!("Saved {out_ext} ({format_index}/{total_img_formats})...")
+                            },
+                            output_path: Some(file_path_str),
+                        },
+                    );
+                }
+                Err(err) => img_errors.push(err),
+            }
+        }
+
         let _ = std::fs::remove_dir_all(&temp_dir);
-        let file_name = dest_path
-            .file_name()
-            .map(|n| n.to_string_lossy().to_string())
-            .unwrap_or_default();
-        let file_path_str = dest_path.to_string_lossy().to_string();
-
-        let saved = SavedFileRecord {
-            item_id: format!("{}-image", request.job_id),
-            format_id: "image".to_string(),
-            format_label: format_label.clone(),
-            file_name,
-            file_path: file_path_str.clone(),
-            size_bytes,
-        };
-
-        let _ = app.emit(
-            "download-progress",
-            DownloadProgressEvent {
-                job_id: request.job_id.clone(),
-                format_id: "image".to_string(),
-                format_label,
-                format_index: 1,
-                total_formats: 1,
-                percent: 100.0,
-                overall_percent: 100.0,
-                speed: "Done".to_string(),
-                eta: "00:00".to_string(),
-                downloaded_bytes: Some(size_bytes),
-                total_bytes: Some(size_bytes),
-                status: "completed".to_string(),
-                message: "Saved Pinterest image.".to_string(),
-                output_path: Some(file_path_str),
-            },
-        );
 
         return Ok(DownloadBatchResult {
             job_id: request.job_id,
-            saved_files: vec![saved],
+            saved_files: img_saved,
             cancelled: false,
-            errors: Vec::new(),
+            errors: img_errors,
         });
     }
 

@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
 import {
+  Bookmark,
   Check,
   ChevronDown,
   ClipboardPaste,
@@ -14,6 +15,7 @@ import {
   Layers,
   Loader2,
   Music,
+  Plus,
   Search,
   Sparkles,
   Square,
@@ -31,13 +33,43 @@ import {
   startDownload,
 } from "../api/tauri";
 import {
+  DEFAULT_IMAGE_TEMPLATES,
+  DEFAULT_MEDIA_TEMPLATES,
   DEFAULT_RESOLUTIONS,
   DOWNLOAD_FORMATS,
+  IMAGE_DOWNLOAD_FORMATS,
   SUPPORTED_SOURCES,
+  type DownloadFormatChip,
   type DownloadProgressEvent,
+  type DownloadTemplate,
   type MediaMetadata,
   type SavedFileRecord,
 } from "../types";
+
+const MEDIA_TEMPLATES_STORAGE_KEY = "loader8.templates.media.v1";
+const IMAGE_TEMPLATES_STORAGE_KEY = "loader8.templates.image.v1";
+
+function loadTemplates(
+  storageKey: string,
+  fallback: DownloadTemplate[],
+): DownloadTemplate[] {
+  try {
+    const raw = window.localStorage.getItem(storageKey);
+    if (!raw) return fallback;
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return fallback;
+    return parsed.filter(
+      (t): t is DownloadTemplate =>
+        Boolean(t) &&
+        typeof t.id === "string" &&
+        typeof t.name === "string" &&
+        Array.isArray(t.formats) &&
+        t.formats.length > 0,
+    );
+  } catch {
+    return fallback;
+  }
+}
 
 interface DownloaderTabProps {
   outputDir: string;
@@ -55,6 +87,17 @@ export const DownloaderTab: React.FC<DownloaderTabProps> = ({
 
   const [selectedResolution, setSelectedResolution] = useState<string>("best");
   const [selectedFormats, setSelectedFormats] = useState<string[]>(["mp4"]);
+  const [selectedImageFormats, setSelectedImageFormats] = useState<string[]>([
+    "img_original",
+  ]);
+  const [mediaTemplates, setMediaTemplates] = useState<DownloadTemplate[]>(() =>
+    loadTemplates(MEDIA_TEMPLATES_STORAGE_KEY, DEFAULT_MEDIA_TEMPLATES),
+  );
+  const [imageTemplates, setImageTemplates] = useState<DownloadTemplate[]>(() =>
+    loadTemplates(IMAGE_TEMPLATES_STORAGE_KEY, DEFAULT_IMAGE_TEMPLATES),
+  );
+  const [isAddingTemplate, setIsAddingTemplate] = useState(false);
+  const [newTemplateName, setNewTemplateName] = useState("");
 
   const [sourcesOpen, setSourcesOpen] = useState(false);
   const [resOpen, setResOpen] = useState(false);
@@ -70,9 +113,36 @@ export const DownloaderTab: React.FC<DownloaderTabProps> = ({
   const sourcesMenuRef = useRef<HTMLDivElement | null>(null);
   const resMenuRef = useRef<HTMLDivElement | null>(null);
 
+  const isImagePin = metadata?.durationFormatted === "IMAGE";
+
   useEffect(() => {
     onDownloadingChange(isDownloading);
   }, [isDownloading, onDownloadingChange]);
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(
+        MEDIA_TEMPLATES_STORAGE_KEY,
+        JSON.stringify(mediaTemplates),
+      );
+    } catch {
+    }
+  }, [mediaTemplates]);
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(
+        IMAGE_TEMPLATES_STORAGE_KEY,
+        JSON.stringify(imageTemplates),
+      );
+    } catch {
+    }
+  }, [imageTemplates]);
+
+  useEffect(() => {
+    setIsAddingTemplate(false);
+    setNewTemplateName("");
+  }, [isImagePin]);
 
   useEffect(() => {
     if (!sourcesOpen && !resOpen) return;
@@ -209,6 +279,112 @@ export const DownloaderTab: React.FC<DownloaderTabProps> = ({
     );
   };
 
+  const toggleImageFormat = (formatId: string) => {
+    setSelectedImageFormats((prev) =>
+      prev.includes(formatId)
+        ? prev.filter((id) => id !== formatId)
+        : [...prev, formatId],
+    );
+  };
+
+  const resolutionList = metadata?.resolutions ?? DEFAULT_RESOLUTIONS;
+  const selectedResolutionOption =
+    DEFAULT_RESOLUTIONS.find((r) => r.id === selectedResolution) ??
+    DEFAULT_RESOLUTIONS[0];
+  const videoFormats = DOWNLOAD_FORMATS.filter((f) => f.category === "video");
+  const audioFormats = DOWNLOAD_FORMATS.filter((f) => f.category === "audio");
+  const hasVideoFormatSelected = selectedFormats.some((id) =>
+    videoFormats.some((vf) => vf.id === id),
+  );
+
+  const activeFormats = isImagePin ? selectedImageFormats : selectedFormats;
+  const activeFormatDefs = isImagePin
+    ? IMAGE_DOWNLOAD_FORMATS
+    : DOWNLOAD_FORMATS;
+  const orderedActiveFormats = activeFormatDefs
+    .filter((f) => activeFormats.includes(f.id))
+    .map((f) => f.id);
+  const activeTemplates = isImagePin ? imageTemplates : mediaTemplates;
+
+  const isTemplateActive = (tpl: DownloadTemplate) => {
+    if (tpl.formats.length !== activeFormats.length) return false;
+    const sameFormats = tpl.formats.every((id) => activeFormats.includes(id));
+    if (!sameFormats) return false;
+    if (tpl.kind === "media" && tpl.resolution) {
+      return tpl.resolution === selectedResolution;
+    }
+    return true;
+  };
+
+  const applyTemplate = (tpl: DownloadTemplate) => {
+    if (tpl.kind === "image") {
+      setSelectedImageFormats(tpl.formats);
+      return;
+    }
+    setSelectedFormats(tpl.formats);
+    if (tpl.resolution) {
+      if (resolutionList.some((r) => r.id === tpl.resolution)) {
+        setSelectedResolution(tpl.resolution);
+      } else {
+        setSelectedResolution("best");
+      }
+    }
+  };
+
+  const buildSuggestedTemplateName = () => {
+    const labels = activeFormatDefs
+      .filter((f) => activeFormats.includes(f.id))
+      .map((f) => f.label)
+      .join(" + ");
+    if (!isImagePin && selectedResolution !== "best") {
+      return `${labels} (${selectedResolution}p)`;
+    }
+    return labels || "Custom Template";
+  };
+
+  const handleSaveTemplate = () => {
+    if (orderedActiveFormats.length === 0) return;
+    const name = newTemplateName.trim() || buildSuggestedTemplateName();
+    const created: DownloadTemplate = isImagePin
+      ? {
+          id: crypto.randomUUID(),
+          name,
+          kind: "image",
+          formats: orderedActiveFormats,
+        }
+      : {
+          id: crypto.randomUUID(),
+          name,
+          kind: "media",
+          formats: orderedActiveFormats,
+          resolution: selectedResolution,
+        };
+
+    if (isImagePin) {
+      setImageTemplates((prev) => [...prev, created]);
+    } else {
+      setMediaTemplates((prev) => [...prev, created]);
+    }
+    setIsAddingTemplate(false);
+    setNewTemplateName("");
+  };
+
+  const handleDeleteTemplate = (id: string) => {
+    if (isImagePin) {
+      setImageTemplates((prev) => prev.filter((t) => t.id !== id));
+    } else {
+      setMediaTemplates((prev) => prev.filter((t) => t.id !== id));
+    }
+  };
+
+  const handleRestoreDefaultTemplates = () => {
+    if (isImagePin) {
+      setImageTemplates(DEFAULT_IMAGE_TEMPLATES);
+    } else {
+      setMediaTemplates(DEFAULT_MEDIA_TEMPLATES);
+    }
+  };
+
   const handleStartDownload = async () => {
     const trimmed = url.trim();
     if (!isValidMediaUrl(trimmed)) {
@@ -216,21 +392,16 @@ export const DownloaderTab: React.FC<DownloaderTabProps> = ({
       return;
     }
 
-    const imagePinMode = metadata?.durationFormatted === "IMAGE";
-    if (!imagePinMode && selectedFormats.length === 0) {
+    if (orderedActiveFormats.length === 0) {
       setDownloadError("Toggle ON at least one target format pill.");
       return;
     }
 
-    const orderedFormats = DOWNLOAD_FORMATS.filter((f) =>
-      selectedFormats.includes(f.id),
-    ).map((f) => f.id);
-    const dispatchFormats =
-      orderedFormats.length > 0 ? orderedFormats : ["original"];
-    const firstFormatId = imagePinMode ? "image" : dispatchFormats[0];
-    const firstFormatLabel = imagePinMode
-      ? "IMAGE"
-      : dispatchFormats[0].toUpperCase();
+    const dispatchFormats = orderedActiveFormats;
+    const firstFormatId = dispatchFormats[0];
+    const firstFormatLabel =
+      activeFormatDefs.find((f) => f.id === firstFormatId)?.label ??
+      firstFormatId.toUpperCase();
 
     const jobId = crypto.randomUUID();
     activeJobIdRef.current = jobId;
@@ -249,7 +420,7 @@ export const DownloaderTab: React.FC<DownloaderTabProps> = ({
       downloadedBytes: null,
       totalBytes: null,
       status: "starting",
-      message: imagePinMode
+      message: isImagePin
         ? "Fetching Pinterest image..."
         : "Dispatching yt-dlp extraction...",
       outputPath: null,
@@ -290,23 +461,14 @@ export const DownloaderTab: React.FC<DownloaderTabProps> = ({
     }
   };
 
-  const resolutionList = metadata?.resolutions ?? DEFAULT_RESOLUTIONS;
-  const selectedResolutionOption =
-    DEFAULT_RESOLUTIONS.find((r) => r.id === selectedResolution) ??
-    DEFAULT_RESOLUTIONS[0];
-  const isImagePin = metadata?.durationFormatted === "IMAGE";
-  const videoFormats = DOWNLOAD_FORMATS.filter((f) => f.category === "video");
-  const audioFormats = DOWNLOAD_FORMATS.filter((f) => f.category === "audio");
-  const hasVideoFormatSelected = selectedFormats.some((id) =>
-    videoFormats.some((vf) => vf.id === id),
-  );
-
   const renderFormatGroup = (
     title: string,
     icon: React.ReactNode,
-    formats: typeof DOWNLOAD_FORMATS,
+    formats: DownloadFormatChip[],
     gridClassName: string,
     wrapperClassName?: string,
+    selectedList: string[] = selectedFormats,
+    onToggle: (id: string) => void = toggleFormat,
   ) => (
     <div className={wrapperClassName}>
       <div className="mb-1.5 flex items-center gap-1.5 text-[11px] font-medium text-[#94A3B8]">
@@ -315,12 +477,12 @@ export const DownloaderTab: React.FC<DownloaderTabProps> = ({
       </div>
       <div className={gridClassName}>
         {formats.map((fmt) => {
-          const selected = selectedFormats.includes(fmt.id);
+          const selected = selectedList.includes(fmt.id);
           return (
             <button
               key={fmt.id}
               type="button"
-              onClick={() => toggleFormat(fmt.id)}
+              onClick={() => onToggle(fmt.id)}
               className={`group flex cursor-pointer items-center justify-between rounded-lg border px-3 py-2.5 text-left transition-all duration-150 ${
                 selected
                   ? "kaiju-pill-active text-[#F1F5F9]"
@@ -582,7 +744,7 @@ export const DownloaderTab: React.FC<DownloaderTabProps> = ({
                     </span>
                     {isImagePin ? (
                       <span className="font-mono text-[10px] text-[#00F0B5]">
-                        (Image pin — saves original high-res image)
+                        (Image pin — pick output formats below)
                       </span>
                     ) : !hasVideoFormatSelected ? (
                       <span className="font-mono text-[10px] text-[#94A3B8]">
@@ -627,10 +789,12 @@ export const DownloaderTab: React.FC<DownloaderTabProps> = ({
           <div className="flex items-center gap-2">
             <Sparkles className="h-4 w-4 text-[#00F0B5]" />
             <h3 className="text-xs font-semibold uppercase tracking-wider text-[#F1F5F9]">
-              Multi-Format Output Selection
+              {isImagePin
+                ? "Image Output Selection"
+                : "Multi-Format Output Selection"}
             </h3>
             <span className="rounded-full border border-[#00F0B5]/40 bg-[#00F0B5]/12 px-2 py-0.5 font-mono text-[11px] font-semibold text-[#00F0B5]">
-              {selectedFormats.length} active
+              {activeFormats.length} active
             </span>
           </div>
 
@@ -700,17 +864,14 @@ export const DownloaderTab: React.FC<DownloaderTabProps> = ({
                 )}
               </div>
             )}
-            <button
-              type="button"
-              onClick={() => setSelectedFormats(["mp4", "mp3"])}
-              className="cursor-pointer rounded-md border border-[#2A303C] bg-[#222730] px-2.5 py-1 text-[11px] font-medium text-[#94A3B8] transition hover:border-[#00F0B5] hover:text-[#00F0B5]"
-            >
-              MP4 + MP3 Combo
-            </button>
-            {selectedFormats.length > 1 && (
+            {activeFormats.length > 1 && (
               <button
                 type="button"
-                onClick={() => setSelectedFormats([selectedFormats[0]])}
+                onClick={() =>
+                  isImagePin
+                    ? setSelectedImageFormats([selectedImageFormats[0]])
+                    : setSelectedFormats([selectedFormats[0]])
+                }
                 className="cursor-pointer rounded-md border border-[#2A303C] bg-[#222730] px-2.5 py-1 text-[11px] font-medium text-[#94A3B8] transition hover:border-[#00F0B5] hover:text-[#F1F5F9]"
               >
                 Reset to 1
@@ -719,34 +880,170 @@ export const DownloaderTab: React.FC<DownloaderTabProps> = ({
           </div>
         </div>
 
-        {/* Video Format Chips */}
-        {renderFormatGroup(
-          "Video Containers",
-          <Film className="h-3.5 w-3.5 text-[#00F0B5]" />,
-          videoFormats,
-          "grid grid-cols-[repeat(auto-fit,minmax(190px,1fr))] gap-2",
-          "mb-3",
+        {isImagePin ? (
+          renderFormatGroup(
+            "Image Formats",
+            <ImageIcon className="h-3.5 w-3.5 text-[#00F0B5]" />,
+            IMAGE_DOWNLOAD_FORMATS,
+            "grid grid-cols-[repeat(auto-fit,minmax(160px,1fr))] gap-2",
+            undefined,
+            selectedImageFormats,
+            toggleImageFormat,
+          )
+        ) : (
+          <>
+            {/* Video Format Chips */}
+            {renderFormatGroup(
+              "Video Containers",
+              <Film className="h-3.5 w-3.5 text-[#00F0B5]" />,
+              videoFormats,
+              "grid grid-cols-[repeat(auto-fit,minmax(190px,1fr))] gap-2",
+              "mb-3",
+              selectedFormats,
+              toggleFormat,
+            )}
+
+            {/* Audio Extraction Chips */}
+            {renderFormatGroup(
+              "Audio Extractions",
+              <Music className="h-3.5 w-3.5 text-[#00F0B5]" />,
+              audioFormats,
+              "grid grid-cols-[repeat(auto-fit,minmax(180px,1fr))] gap-2",
+              undefined,
+              selectedFormats,
+              toggleFormat,
+            )}
+          </>
         )}
 
-        {/* Audio Extraction Chips */}
-        {renderFormatGroup(
-          "Audio Extractions",
-          <Music className="h-3.5 w-3.5 text-[#00F0B5]" />,
-          audioFormats,
-          "grid grid-cols-[repeat(auto-fit,minmax(180px,1fr))] gap-2",
-        )}
+        <div className="mt-3.5 rounded-lg border border-[#2A303C]/80 bg-[#121417]/70 px-3 py-2.5">
+          <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-[#94A3B8]">
+              <Bookmark className="h-3.5 w-3.5 text-[#00F0B5]" />
+              <span>
+                {isImagePin ? "Image Templates" : "Download Templates"}
+              </span>
+            </div>
+            <div className="flex items-center gap-2">
+              {activeTemplates.length === 0 && (
+                <button
+                  type="button"
+                  onClick={handleRestoreDefaultTemplates}
+                  className="cursor-pointer text-[11px] font-medium text-[#94A3B8] transition hover:text-[#00F0B5]"
+                >
+                  Restore defaults
+                </button>
+              )}
+              {!isAddingTemplate && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setNewTemplateName("");
+                    setIsAddingTemplate(true);
+                  }}
+                  disabled={orderedActiveFormats.length === 0}
+                  className="inline-flex cursor-pointer items-center gap-1 rounded-md border border-[#2A303C] bg-[#222730] px-2 py-0.5 text-[11px] font-medium text-[#F1F5F9] transition hover:border-[#00F0B5] hover:text-[#00F0B5] disabled:cursor-not-allowed disabled:opacity-40"
+                >
+                  <Plus className="h-3 w-3 text-[#00F0B5]" />
+                  <span>Save current</span>
+                </button>
+              )}
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-1.5">
+            {activeTemplates.map((tpl) => {
+              const active = isTemplateActive(tpl);
+              return (
+                <div
+                  key={tpl.id}
+                  className={`inline-flex items-center rounded-md border text-xs transition ${
+                    active
+                      ? "border-[#00F0B5] bg-[#00F0B5]/12 text-[#00F0B5]"
+                      : "border-[#2A303C] bg-[#222730] text-[#F1F5F9] hover:border-[#00F0B5]/60"
+                  }`}
+                >
+                  <button
+                    type="button"
+                    onClick={() => applyTemplate(tpl)}
+                    title={tpl.formats
+                      .map(
+                        (id) =>
+                          activeFormatDefs.find((f) => f.id === id)?.label ??
+                          id,
+                      )
+                      .join(" + ")}
+                    className="inline-flex cursor-pointer items-center gap-1.5 px-2.5 py-1 font-mono text-[11px] font-semibold"
+                  >
+                    <span>{tpl.name}</span>
+                    {tpl.kind === "media" &&
+                      tpl.resolution &&
+                      tpl.resolution !== "best" && (
+                        <span className="rounded bg-[#121417]/80 px-1 py-0.5 text-[10px] leading-none text-[#94A3B8]">
+                          {tpl.resolution}p
+                        </span>
+                      )}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleDeleteTemplate(tpl.id)}
+                    title="Remove template"
+                    className="cursor-pointer pr-1.5 pl-0.5 text-[#94A3B8] transition hover:text-rose-300"
+                  >
+                    <X className="h-3 w-3" />
+                  </button>
+                </div>
+              );
+            })}
+
+            {activeTemplates.length === 0 && !isAddingTemplate && (
+              <span className="text-[11px] text-[#94A3B8]">
+                No saved templates yet — click &ldquo;Save current&rdquo; to add
+                one.
+              </span>
+            )}
+          </div>
+
+          {isAddingTemplate && (
+            <div className="mt-2 flex flex-wrap items-center gap-1.5 border-t border-[#2A303C]/70 pt-2">
+              <input
+                type="text"
+                value={newTemplateName}
+                onChange={(e) => setNewTemplateName(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") {
+                    handleSaveTemplate();
+                  } else if (e.key === "Escape") {
+                    setIsAddingTemplate(false);
+                  }
+                }}
+                placeholder={buildSuggestedTemplateName()}
+                autoFocus
+                maxLength={36}
+                className="min-w-44 flex-1 rounded-md border border-[#2A303C] bg-[#222730] px-2.5 py-1 text-xs text-[#F1F5F9] placeholder-[#94A3B8]/60 outline-none focus:border-[#00F0B5]"
+              />
+              <button
+                type="button"
+                onClick={handleSaveTemplate}
+                className="cursor-pointer rounded-md bg-[#00F0B5] px-2.5 py-1 text-[11px] font-bold text-[#121417] transition hover:bg-[#06BF9A]"
+              >
+                Save
+              </button>
+              <button
+                type="button"
+                onClick={() => setIsAddingTemplate(false)}
+                className="cursor-pointer rounded-md border border-[#2A303C] bg-[#222730] px-2.5 py-1 text-[11px] text-[#94A3B8] transition hover:text-[#F1F5F9]"
+              >
+                Cancel
+              </button>
+            </div>
+          )}
+        </div>
 
         {/* Action & Live Telemetry Bar */}
         <div className="mt-4 flex flex-wrap items-center justify-between gap-3 border-t border-[#2A303C] pt-4">
           <div className="min-w-0 flex-1 text-xs text-[#94A3B8]">
-            {isImagePin ? (
-              <span>
-                Target:{" "}
-                <span className="font-mono font-semibold text-[#00F0B5]">
-                  Original Pinterest Image
-                </span>
-              </span>
-            ) : selectedFormats.length === 0 ? (
+            {orderedActiveFormats.length === 0 ? (
               <span className="text-amber-300">
                 Select at least one output format above.
               </span>
@@ -755,20 +1052,21 @@ export const DownloaderTab: React.FC<DownloaderTabProps> = ({
                 <span>
                   Queued formats:{" "}
                   <span className="font-mono font-semibold text-[#00F0B5]">
-                    {DOWNLOAD_FORMATS.filter((f) =>
-                      selectedFormats.includes(f.id),
-                    )
+                    {activeFormatDefs
+                      .filter((f) => activeFormats.includes(f.id))
                       .map((f) => f.label)
                       .join(" + ")}
                   </span>
                 </span>
-                {selectedFormats.includes("flac") && metadata && (
-                  <p className="font-mono text-[11px] text-[#94A3B8]">
-                    {metadata.isLosslessAudio
-                      ? `Native lossless audio (${metadata.audioSummary})`
-                      : `FLAC: checks open lossless archives first, falls back to ${metadata.audioSummary ?? "source stream"}`}
-                  </p>
-                )}
+                {!isImagePin &&
+                  selectedFormats.includes("flac") &&
+                  metadata && (
+                    <p className="font-mono text-[11px] text-[#94A3B8]">
+                      {metadata.isLosslessAudio
+                        ? `Native lossless audio (${metadata.audioSummary})`
+                        : `FLAC: checks open lossless archives first, falls back to ${metadata.audioSummary ?? "source stream"}`}
+                    </p>
+                  )}
               </div>
             )}
           </div>
@@ -787,24 +1085,24 @@ export const DownloaderTab: React.FC<DownloaderTabProps> = ({
               <button
                 type="button"
                 onClick={handleStartDownload}
-                disabled={
-                  !url.trim() || (!isImagePin && selectedFormats.length === 0)
-                }
+                disabled={!url.trim() || orderedActiveFormats.length === 0}
                 className="inline-flex cursor-pointer items-center gap-2 rounded-lg bg-[#00F0B5] px-5 py-2.5 text-xs font-extrabold uppercase tracking-wider text-[#121417] shadow-[0_0_20px_rgba(0,240,181,0.3)] transition hover:bg-[#06BF9A] disabled:cursor-not-allowed disabled:opacity-40 disabled:shadow-none"
               >
                 <Download className="h-4 w-4 stroke-[2.5]" />
                 <span>
-                  {isImagePin
-                    ? "Download Image"
-                    : `Download ${
-                        selectedFormats.length > 1
-                          ? `${selectedFormats.length} Formats`
-                          : selectedFormats.length === 1
-                            ? DOWNLOAD_FORMATS.find(
-                                (f) => f.id === selectedFormats[0],
-                              )?.label
-                            : ""
-                      }`}
+                  {orderedActiveFormats.length > 1
+                    ? `Download ${orderedActiveFormats.length} Formats`
+                    : isImagePin
+                      ? `Download ${
+                          IMAGE_DOWNLOAD_FORMATS.find(
+                            (f) => f.id === orderedActiveFormats[0],
+                          )?.label ?? "Image"
+                        }`
+                      : `Download ${
+                          DOWNLOAD_FORMATS.find(
+                            (f) => f.id === orderedActiveFormats[0],
+                          )?.label ?? ""
+                        }`}
                 </span>
               </button>
             )}

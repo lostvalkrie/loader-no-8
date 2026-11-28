@@ -177,7 +177,7 @@ export interface DownloadFormatChip {
   id: string;
   label: string;
   sublabel: string;
-  category: "video" | "audio";
+  category: "video" | "audio" | "image";
 }
 
 export const DOWNLOAD_FORMATS: DownloadFormatChip[] = [
@@ -234,6 +234,86 @@ export const DOWNLOAD_FORMATS: DownloadFormatChip[] = [
     label: "OGG / OPUS",
     sublabel: "Pure Opus audio stream",
     category: "audio",
+  },
+];
+
+export const IMAGE_DOWNLOAD_FORMATS: DownloadFormatChip[] = [
+  {
+    id: "img_original",
+    label: "Original",
+    sublabel: "Native pin format",
+    category: "image",
+  },
+  {
+    id: "img_png",
+    label: "PNG",
+    sublabel: "Lossless raster",
+    category: "image",
+  },
+  {
+    id: "img_jpg",
+    label: "JPG",
+    sublabel: "Compact photo",
+    category: "image",
+  },
+  {
+    id: "img_webp",
+    label: "WEBP",
+    sublabel: "Modern web image",
+    category: "image",
+  },
+  {
+    id: "img_ico",
+    label: "ICO",
+    sublabel: "Windows icon (≤256px)",
+    category: "image",
+  },
+];
+
+export interface DownloadTemplate {
+  id: string;
+  name: string;
+  kind: "media" | "image";
+  formats: string[];
+  resolution?: string;
+}
+
+export const DEFAULT_MEDIA_TEMPLATES: DownloadTemplate[] = [
+  {
+    id: "tpl-mp4-mp3",
+    name: "MP4 + MP3",
+    kind: "media",
+    formats: ["mp4", "mp3"],
+    resolution: "best",
+  },
+  {
+    id: "tpl-mp4-1080",
+    name: "MP4 1080p",
+    kind: "media",
+    formats: ["mp4"],
+    resolution: "1080",
+  },
+  {
+    id: "tpl-mkv-flac",
+    name: "MKV + FLAC",
+    kind: "media",
+    formats: ["mkv", "flac"],
+    resolution: "best",
+  },
+];
+
+export const DEFAULT_IMAGE_TEMPLATES: DownloadTemplate[] = [
+  {
+    id: "tpl-ico-jpg",
+    name: "ICO + JPG",
+    kind: "image",
+    formats: ["img_ico", "img_jpg"],
+  },
+  {
+    id: "tpl-png-webp",
+    name: "PNG + WEBP",
+    kind: "image",
+    formats: ["img_png", "img_webp"],
   },
 ];
 
