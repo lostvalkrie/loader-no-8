@@ -1,6 +1,6 @@
 # Maintainer: Loader №8 Contributors
 pkgname=loader-no-8
-pkgver=0.2.1
+pkgver=0.3.0
 pkgrel=1
 pkgdesc="Lightweight desktop media downloader and local format converter powered by yt-dlp and ffmpeg"
 arch=('x86_64')
