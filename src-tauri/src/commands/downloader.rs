@@ -288,6 +288,431 @@ async fn try_fetch_pinterest_image_pin(url: &str) -> Option<PinterestImagePin> {
     parse_pinterest_image_pin(&pin_id, &data)
 }
 
+fn is_lossless_acodec(codec: &str) -> bool {
+    let lower = codec.trim().to_ascii_lowercase();
+    matches!(lower.as_str(), "flac" | "alac" | "wav" | "aiff") || lower.starts_with("pcm_")
+}
+
+fn format_codec_display(codec: &str) -> String {
+    let base = codec.split('.').next().unwrap_or(codec).trim();
+    match base.to_ascii_lowercase().as_str() {
+        "mp4a" => "AAC".to_string(),
+        other => other.to_ascii_uppercase(),
+    }
+}
+
+fn extract_audio_quality_info(json: &Value) -> (Option<String>, bool) {
+    let mut best_lossless: Option<String> = None;
+    let mut best_lossy: Option<(u8, f64, String)> = None;
+
+    if let Some(formats) = json.get("formats").and_then(|v| v.as_array()) {
+        for fmt in formats {
+            let acodec = fmt.get("acodec").and_then(|v| v.as_str()).unwrap_or("none");
+            if acodec == "none" || acodec.trim().is_empty() {
+                continue;
+            }
+            if is_lossless_acodec(acodec) {
+                best_lossless = Some(format!("{} · Lossless", format_codec_display(acodec)));
+                break;
+            }
+            let vcodec = fmt.get("vcodec").and_then(|v| v.as_str()).unwrap_or("none");
+            let audio_only_rank: u8 = if vcodec == "none" { 1 } else { 0 };
+            let abr = fmt
+                .get("abr")
+                .and_then(|v| v.as_f64())
+                .or_else(|| {
+                    if vcodec == "none" {
+                        fmt.get("tbr").and_then(|v| v.as_f64())
+                    } else {
+                        None
+                    }
+                })
+                .unwrap_or(0.0);
+            let label = format_codec_display(acodec);
+            let replace = match &best_lossy {
+                None => true,
+                Some((r, b, _)) => (audio_only_rank, abr) > (*r, *b),
+            };
+            if replace {
+                best_lossy = Some((audio_only_rank, abr, label));
+            }
+        }
+    }
+
+    if let Some(lossless) = best_lossless {
+        return (Some(lossless), true);
+    }
+
+    if let Some((_, abr, label)) = best_lossy {
+        let summary = if abr > 0.0 {
+            format!("{label} · {} kbps", abr.round() as u32)
+        } else {
+            label
+        };
+        return (Some(summary), false);
+    }
+
+    if let Some(acodec) = json
+        .get("acodec")
+        .and_then(|v| v.as_str())
+        .filter(|s| *s != "none" && !s.trim().is_empty())
+    {
+        let display = format_codec_display(acodec);
+        if is_lossless_acodec(acodec) {
+            return (Some(format!("{display} · Lossless")), true);
+        }
+        let abr = json.get("abr").and_then(|v| v.as_f64()).unwrap_or(0.0);
+        let summary = if abr > 0.0 {
+            format!("{display} · {} kbps", abr.round() as u32)
+        } else {
+            display
+        };
+        return (Some(summary), false);
+    }
+
+    (None, false)
+}
+
+fn strip_bracket_segments(raw: &str) -> String {
+    let mut out = String::with_capacity(raw.len());
+    let mut paren_depth: usize = 0;
+    let mut bracket_depth: usize = 0;
+    for ch in raw.chars() {
+        match ch {
+            '(' => paren_depth += 1,
+            ')' => paren_depth = paren_depth.saturating_sub(1),
+            '[' => bracket_depth += 1,
+            ']' => bracket_depth = bracket_depth.saturating_sub(1),
+            _ if paren_depth == 0 && bracket_depth == 0 => out.push(ch),
+            _ => {}
+        }
+    }
+    out
+}
+
+fn normalize_search_tokens(raw: &str) -> Vec<String> {
+    let stripped = strip_bracket_segments(raw);
+    let noise = [
+        "official", "video", "audio", "lyrics", "lyric", "visualizer", "hd", "hq", "4k", "mv",
+        "remastered", "remaster", "feat", "ft", "topic",
+    ];
+    let mut tokens: Vec<String> = Vec::new();
+    for part in stripped.split(|c: char| !c.is_alphanumeric()) {
+        let low = part.to_lowercase();
+        if low.chars().count() < 2 || noise.contains(&low.as_str()) {
+            continue;
+        }
+        if !tokens.contains(&low) {
+            tokens.push(low);
+        }
+    }
+    tokens
+}
+
+fn percent_encode_path_segment(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for byte in s.as_bytes() {
+        let ch = *byte as char;
+        if ch.is_ascii_alphanumeric() || matches!(ch, '-' | '_' | '.' | '~') {
+            out.push(ch);
+        } else {
+            out.push_str(&format!("%{byte:02X}"));
+        }
+    }
+    out
+}
+
+fn parse_archive_duration_secs(val: Option<&Value>) -> Option<f64> {
+    let v = val?;
+    if let Some(num) = v.as_f64() {
+        return (num > 0.0).then_some(num);
+    }
+    let s = v.as_str()?.trim();
+    if let Ok(num) = s.parse::<f64>() {
+        return (num > 0.0).then_some(num);
+    }
+    let parts: Vec<&str> = s.split(':').collect();
+    match parts.len() {
+        2 => {
+            let m = parts[0].parse::<f64>().ok()?;
+            let sec = parts[1].parse::<f64>().ok()?;
+            Some(m * 60.0 + sec)
+        }
+        3 => {
+            let h = parts[0].parse::<f64>().ok()?;
+            let m = parts[1].parse::<f64>().ok()?;
+            let sec = parts[2].parse::<f64>().ok()?;
+            Some(h * 3600.0 + m * 60.0 + sec)
+        }
+        _ => None,
+    }
+}
+
+async fn try_find_archive_org_flac_url(
+    title: &str,
+    uploader: Option<&str>,
+    duration_secs: Option<f64>,
+) -> Option<(String, String)> {
+    let title_tokens = normalize_search_tokens(title);
+    if title_tokens.len() < 2 {
+        return None;
+    }
+
+    let mut query_terms: Vec<String> = title_tokens.iter().take(5).cloned().collect();
+    if let Some(up) = uploader {
+        for tok in normalize_search_tokens(up).into_iter().take(2) {
+            if !query_terms.contains(&tok) {
+                query_terms.push(tok);
+            }
+        }
+    }
+
+    let term_clause = query_terms
+        .iter()
+        .map(|t| format!("title:{t}"))
+        .collect::<Vec<_>>()
+        .join(" AND ");
+    let lucene_query = format!(
+        "mediatype:audio AND format:FLAC AND -access-restricted-item:true AND ({term_clause})"
+    );
+
+    let search_out = silent_command_path(curl_binary())
+        .args([
+            "-sS",
+            "-G",
+            "--max-time",
+            "6",
+            "https://archive.org/advancedsearch.php",
+            "--data-urlencode",
+            &format!("q={lucene_query}"),
+            "--data-urlencode",
+            "fl[]=identifier",
+            "--data-urlencode",
+            "fl[]=title",
+            "--data-urlencode",
+            "rows=4",
+            "--data-urlencode",
+            "output=json",
+        ])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .output()
+        .await
+        .ok()?;
+
+    if !search_out.status.success() {
+        return None;
+    }
+
+    let search_json: Value = serde_json::from_slice(&search_out.stdout).ok()?;
+    let docs = search_json
+        .get("response")
+        .and_then(|r| r.get("docs"))
+        .and_then(|d| d.as_array())?;
+
+    for doc in docs.iter().take(3) {
+        let Some(identifier) = doc.get("identifier").and_then(|v| v.as_str()) else {
+            continue;
+        };
+        let item_title = doc
+            .get("title")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .to_lowercase();
+
+        let files_url = format!("https://archive.org/metadata/{identifier}/files");
+        let files_out = silent_command_path(curl_binary())
+            .args(["-sS", "--max-time", "6", &files_url])
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .output()
+            .await
+            .ok()?;
+
+        if !files_out.status.success() {
+            continue;
+        }
+
+        let files_json: Value = serde_json::from_slice(&files_out.stdout).ok()?;
+        let Some(files) = files_json.get("result").and_then(|r| r.as_array()) else {
+            continue;
+        };
+
+        for file in files {
+            let source = file.get("source").and_then(|v| v.as_str()).unwrap_or("");
+            let format = file.get("format").and_then(|v| v.as_str()).unwrap_or("");
+            let name = file.get("name").and_then(|v| v.as_str()).unwrap_or("");
+            let is_private = file
+                .get("private")
+                .and_then(|v| v.as_str())
+                .map(|s| s.eq_ignore_ascii_case("true"))
+                .unwrap_or(false);
+
+            if is_private
+                || source != "original"
+                || (!format.eq_ignore_ascii_case("flac") && !name.to_ascii_lowercase().ends_with(".flac"))
+            {
+                continue;
+            }
+
+            if let Some(target_dur) = duration_secs.filter(|&d| d > 5.0) {
+                let Some(file_dur) = parse_archive_duration_secs(file.get("length")) else {
+                    continue;
+                };
+                if (file_dur - target_dur).abs() > 8.0 {
+                    continue;
+                }
+            }
+
+            let file_title = file
+                .get("title")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .to_lowercase();
+            let hay = format!("{} {} {}", item_title, file_title, name.to_lowercase());
+            if !title_tokens.iter().all(|tok| hay.contains(tok.as_str())) {
+                continue;
+            }
+
+            let encoded_name = name
+                .split('/')
+                .map(percent_encode_path_segment)
+                .collect::<Vec<_>>()
+                .join("/");
+            let dl_url = format!("https://archive.org/download/{identifier}/{encoded_name}");
+            return Some((dl_url, title.to_string()));
+        }
+    }
+
+    None
+}
+
+async fn probe_is_flac_audio(file_path: &Path) -> bool {
+    let Ok(output) = silent_command("ffprobe")
+        .args([
+            "-v",
+            "quiet",
+            "-print_format",
+            "json",
+            "-show_streams",
+            &file_path.to_string_lossy(),
+        ])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .output()
+        .await
+    else {
+        return false;
+    };
+
+    if !output.status.success() {
+        return false;
+    }
+
+    let Ok(json) = serde_json::from_slice::<Value>(&output.stdout) else {
+        return false;
+    };
+
+    json.get("streams")
+        .and_then(|s| s.as_array())
+        .map(|streams| {
+            streams.iter().any(|st| {
+                st.get("codec_type").and_then(|v| v.as_str()) == Some("audio")
+                    && st
+                        .get("codec_name")
+                        .and_then(|v| v.as_str())
+                        .map(|c| c.eq_ignore_ascii_case("flac"))
+                        .unwrap_or(false)
+            })
+        })
+        .unwrap_or(false)
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn try_download_archive_org_flac(
+    state: &Arc<ProcessManager>,
+    title: &str,
+    uploader: Option<&str>,
+    duration_secs: Option<f64>,
+    output_dir: &Path,
+    job_id: &str,
+) -> Result<Option<SavedFileRecord>, String> {
+    let Some((dl_url, raw_stem)) =
+        try_find_archive_org_flac_url(title, uploader, duration_secs).await
+    else {
+        return Ok(None);
+    };
+
+    if state.download_cancelled.load(Ordering::SeqCst) {
+        return Err("Cancelled".to_string());
+    }
+
+    let temp_dir = create_staging_dir(output_dir, "loader-no-8-flac")?;
+    let temp_file = temp_dir.join("original.flac");
+
+    let mut child = match silent_command_path(curl_binary())
+        .args(["-fL", "--max-time", "120", "-o"])
+        .arg(&temp_file)
+        .arg(&dl_url)
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+    {
+        Ok(c) => c,
+        Err(_) => {
+            let _ = std::fs::remove_dir_all(&temp_dir);
+            return Ok(None);
+        }
+    };
+
+    {
+        let mut pid_guard = state.download_pid.lock().await;
+        *pid_guard = child.id();
+    }
+
+    let wait_res = child.wait().await;
+    {
+        let mut pid_guard = state.download_pid.lock().await;
+        *pid_guard = None;
+    }
+
+    if state.download_cancelled.load(Ordering::SeqCst) {
+        let _ = std::fs::remove_dir_all(&temp_dir);
+        return Err("Cancelled".to_string());
+    }
+
+    let ok_dl = wait_res.map(|s| s.success()).unwrap_or(false) && temp_file.is_file();
+    if !ok_dl || !probe_is_flac_audio(&temp_file).await {
+        let _ = std::fs::remove_dir_all(&temp_dir);
+        return Ok(None);
+    }
+
+    let dest_path = resolve_unique_output_path(output_dir, &raw_stem, "flac", Some("orig"), false);
+    let size_bytes = match move_staged_file(&temp_file, &dest_path) {
+        Ok(bytes) => bytes,
+        Err(_) => {
+            let _ = std::fs::remove_dir_all(&temp_dir);
+            return Ok(None);
+        }
+    };
+    let _ = std::fs::remove_dir_all(&temp_dir);
+
+    let file_name = dest_path
+        .file_name()
+        .map(|n| n.to_string_lossy().to_string())
+        .unwrap_or_default();
+    let file_path_str = dest_path.to_string_lossy().to_string();
+
+    Ok(Some(SavedFileRecord {
+        item_id: format!("{job_id}-flac"),
+        format_id: "flac".to_string(),
+        format_label: "FLAC (ORIGINAL)".to_string(),
+        file_name,
+        file_path: file_path_str,
+        size_bytes,
+    }))
+}
+
 fn image_ext_from_url(image_url: &str) -> &'static str {
     let path_part = image_url.split(['?', '#']).next().unwrap_or(image_url);
     let ext = path_part
@@ -342,6 +767,8 @@ pub async fn fetch_url_metadata(url: String) -> Result<MediaMetadata, String> {
             extractor: Some("Pinterest".to_string()),
             view_count: None,
             is_live: false,
+            audio_summary: None,
+            is_lossless_audio: false,
             resolutions: vec![ResolutionOption {
                 id: "best".to_string(),
                 label: res_label,
@@ -429,6 +856,7 @@ pub async fn fetch_url_metadata(url: String) -> Result<MediaMetadata, String> {
 
     let view_count = json.get("view_count").and_then(|v| v.as_u64());
     let is_live = json.get("is_live").and_then(|v| v.as_bool()).unwrap_or(false);
+    let (audio_summary, is_lossless_audio) = extract_audio_quality_info(&json);
 
     let mut height_map: BTreeMap<u32, (Option<f64>, Option<u64>)> = BTreeMap::new();
     if let Some(formats) = json.get("formats").and_then(|v| v.as_array()) {
@@ -506,6 +934,8 @@ pub async fn fetch_url_metadata(url: String) -> Result<MediaMetadata, String> {
         extractor,
         view_count,
         is_live,
+        audio_summary,
+        is_lossless_audio,
         resolutions,
     })
 }
@@ -611,7 +1041,7 @@ fn build_yt_dlp_args(
         "flac" => {
             args.extend([
                 "-f".into(),
-                "ba/b".into(),
+                "ba[acodec=flac]/ba[acodec=wav]/ba[acodec=alac]/ba/b".into(),
                 "-x".into(),
                 "--audio-format".into(),
                 "flac".into(),
@@ -1105,8 +1535,108 @@ pub async fn start_download(
         }
 
         let format_index = idx + 1;
-        let format_label = format_display_label(format_id).to_string();
+        let format_label = if format_id == "flac" && request.is_lossless_audio {
+            "FLAC (ORIGINAL)".to_string()
+        } else {
+            format_display_label(format_id).to_string()
+        };
         let is_forced_mp4_transcode = format_id == "mp4";
+
+        if format_id == "flac" && !request.is_lossless_audio {
+            if let Some(search_title) = request
+                .title
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+            {
+                let _ = app.emit(
+                    "download-progress",
+                    DownloadProgressEvent {
+                        job_id: request.job_id.clone(),
+                        format_id: "flac".to_string(),
+                        format_label: "FLAC (LOOKUP)".to_string(),
+                        format_index,
+                        total_formats,
+                        percent: 10.0,
+                        overall_percent: ((idx as f64) / (total_formats as f64)) * 100.0,
+                        speed: "--".to_string(),
+                        eta: "--:--".to_string(),
+                        downloaded_bytes: None,
+                        total_bytes: None,
+                        status: "starting".to_string(),
+                        message: "Checking open lossless FLAC sources...".to_string(),
+                        output_path: None,
+                    },
+                );
+
+                match try_download_archive_org_flac(
+                    state.inner(),
+                    search_title,
+                    request.uploader.as_deref(),
+                    request.duration_secs,
+                    &output_dir,
+                    &request.job_id,
+                )
+                .await
+                {
+                    Ok(Some(saved)) => {
+                        let out_path = saved.file_path.clone();
+                        let out_size = saved.size_bytes;
+                        saved_files.push(saved);
+                        let _ = app.emit(
+                            "download-progress",
+                            DownloadProgressEvent {
+                                job_id: request.job_id.clone(),
+                                format_id: "flac".to_string(),
+                                format_label: "FLAC (ORIGINAL)".to_string(),
+                                format_index,
+                                total_formats,
+                                percent: 100.0,
+                                overall_percent: ((format_index as f64) / (total_formats as f64))
+                                    * 100.0,
+                                speed: "Done".to_string(),
+                                eta: "00:00".to_string(),
+                                downloaded_bytes: Some(out_size),
+                                total_bytes: Some(out_size),
+                                status: "format_completed".to_string(),
+                                message: "Saved verified lossless FLAC (Internet Archive)."
+                                    .to_string(),
+                                output_path: Some(out_path),
+                            },
+                        );
+                        continue;
+                    }
+                    Err(_) if state.download_cancelled.load(Ordering::SeqCst) => {
+                        let _ = app.emit(
+                            "download-progress",
+                            DownloadProgressEvent {
+                                job_id: request.job_id.clone(),
+                                format_id: format_id.clone(),
+                                format_label,
+                                format_index,
+                                total_formats,
+                                percent: 0.0,
+                                overall_percent: ((idx as f64) / (total_formats as f64)) * 100.0,
+                                speed: "--".to_string(),
+                                eta: "--:--".to_string(),
+                                downloaded_bytes: None,
+                                total_bytes: None,
+                                status: "cancelled".to_string(),
+                                message: "Download cancelled by user.".to_string(),
+                                output_path: None,
+                            },
+                        );
+                        return Ok(DownloadBatchResult {
+                            job_id: request.job_id,
+                            saved_files,
+                            cancelled: true,
+                            errors,
+                        });
+                    }
+                    _ => {}
+                }
+            }
+        }
 
         let _ = app.emit(
             "download-progress",
@@ -1546,7 +2076,10 @@ pub async fn cancel_download(state: State<'_, Arc<ProcessManager>>) -> Result<()
 
 #[cfg(test)]
 mod tests {
-    use super::{extract_pinterest_pin_id, image_ext_from_url};
+    use super::{
+        extract_audio_quality_info, extract_pinterest_pin_id, image_ext_from_url,
+        normalize_search_tokens, parse_archive_duration_secs, percent_encode_path_segment,
+    };
 
     #[test]
     fn parses_pinterest_pin_ids() {
@@ -1573,6 +2106,50 @@ mod tests {
         assert_eq!(
             image_ext_from_url("https://i.pinimg.com/originals/ab/cd/ef/anim.gif"),
             "gif"
+        );
+    }
+
+    #[test]
+    fn extracts_search_tokens_and_durations() {
+        assert_eq!(
+            normalize_search_tokens("Artist - Track Name (Official Video) [4K]"),
+            vec!["artist", "track", "name"]
+        );
+        assert_eq!(
+            parse_archive_duration_secs(Some(&serde_json::json!("03:34"))),
+            Some(214.0)
+        );
+        assert_eq!(
+            parse_archive_duration_secs(Some(&serde_json::json!("127.5"))),
+            Some(127.5)
+        );
+        assert_eq!(
+            percent_encode_path_segment("Track 01 (Live).flac"),
+            "Track%2001%20%28Live%29.flac"
+        );
+    }
+
+    #[test]
+    fn summarizes_audio_streams() {
+        let lossy = serde_json::json!({
+            "formats": [
+                { "vcodec": "avc1", "acodec": "none" },
+                { "vcodec": "none", "acodec": "opus", "abr": 160.2 }
+            ]
+        });
+        assert_eq!(
+            extract_audio_quality_info(&lossy),
+            (Some("OPUS · 160 kbps".to_string()), false)
+        );
+
+        let lossless = serde_json::json!({
+            "formats": [
+                { "vcodec": "none", "acodec": "flac", "abr": 950.0 }
+            ]
+        });
+        assert_eq!(
+            extract_audio_quality_info(&lossless),
+            (Some("FLAC · Lossless".to_string()), true)
         );
     }
 }

@@ -263,6 +263,9 @@ export const DownloaderTab: React.FC<DownloaderTabProps> = ({
         resolution: selectedResolution,
         formats: dispatchFormats,
         outputDir,
+        durationSecs: metadata?.durationSecs ?? null,
+        uploader: metadata?.uploader ?? null,
+        isLosslessAudio: metadata?.isLosslessAudio ?? false,
       });
 
       if (res.savedFiles.length > 0) {
@@ -548,6 +551,18 @@ export const DownloaderTab: React.FC<DownloaderTabProps> = ({
                       {formatViewCount(metadata.viewCount)}
                     </span>
                   )}
+                  {metadata.audioSummary && (
+                    <span
+                      className={`inline-flex items-center gap-1 rounded border px-1.5 py-0.5 font-mono text-[10px] font-semibold ${
+                        metadata.isLosslessAudio
+                          ? "border-[#00F0B5]/40 bg-[#00F0B5]/12 text-[#00F0B5]"
+                          : "border-[#2A303C] bg-[#222730] text-[#94A3B8]"
+                      }`}
+                    >
+                      <Music className="h-3 w-3" />
+                      {metadata.audioSummary}
+                    </span>
+                  )}
                   <a
                     href={metadata.url}
                     target="_blank"
@@ -723,7 +738,7 @@ export const DownloaderTab: React.FC<DownloaderTabProps> = ({
 
         {/* Action & Live Telemetry Bar */}
         <div className="mt-4 flex flex-wrap items-center justify-between gap-3 border-t border-[#2A303C] pt-4">
-          <div className="text-xs text-[#94A3B8]">
+          <div className="min-w-0 flex-1 text-xs text-[#94A3B8]">
             {isImagePin ? (
               <span>
                 Target:{" "}
@@ -736,16 +751,25 @@ export const DownloaderTab: React.FC<DownloaderTabProps> = ({
                 Select at least one output format above.
               </span>
             ) : (
-              <span>
-                Queued formats:{" "}
-                <span className="font-mono font-semibold text-[#00F0B5]">
-                  {DOWNLOAD_FORMATS.filter((f) =>
-                    selectedFormats.includes(f.id),
-                  )
-                    .map((f) => f.label)
-                    .join(" + ")}
+              <div className="space-y-1">
+                <span>
+                  Queued formats:{" "}
+                  <span className="font-mono font-semibold text-[#00F0B5]">
+                    {DOWNLOAD_FORMATS.filter((f) =>
+                      selectedFormats.includes(f.id),
+                    )
+                      .map((f) => f.label)
+                      .join(" + ")}
+                  </span>
                 </span>
-              </span>
+                {selectedFormats.includes("flac") && metadata && (
+                  <p className="font-mono text-[11px] text-[#94A3B8]">
+                    {metadata.isLosslessAudio
+                      ? `Native lossless audio (${metadata.audioSummary})`
+                      : `FLAC: checks open lossless archives first, falls back to ${metadata.audioSummary ?? "source stream"}`}
+                  </p>
+                )}
+              </div>
             )}
           </div>
 

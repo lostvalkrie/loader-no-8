@@ -37,6 +37,8 @@ export interface MediaMetadata {
   extractor: string | null;
   viewCount: number | null;
   isLive: boolean;
+  audioSummary?: string | null;
+  isLosslessAudio?: boolean;
   resolutions: ResolutionOption[];
 }
 
@@ -47,6 +49,9 @@ export interface DownloadRequest {
   resolution: string;
   formats: string[];
   outputDir: string;
+  durationSecs?: number | null;
+  uploader?: string | null;
+  isLosslessAudio?: boolean;
 }
 
 export interface DownloadProgressEvent {

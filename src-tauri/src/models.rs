@@ -40,6 +40,8 @@ pub struct MediaMetadata {
     pub extractor: Option<String>,
     pub view_count: Option<u64>,
     pub is_live: bool,
+    pub audio_summary: Option<String>,
+    pub is_lossless_audio: bool,
     pub resolutions: Vec<ResolutionOption>,
 }
 
@@ -52,6 +54,12 @@ pub struct DownloadRequest {
     pub resolution: String,
     pub formats: Vec<String>,
     pub output_dir: String,
+    #[serde(default)]
+    pub duration_secs: Option<f64>,
+    #[serde(default)]
+    pub uploader: Option<String>,
+    #[serde(default)]
+    pub is_lossless_audio: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
