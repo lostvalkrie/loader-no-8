@@ -65,6 +65,7 @@ export const DownloaderTab: React.FC<DownloaderTabProps> = ({
   const [completedFiles, setCompletedFiles] = useState<SavedFileRecord[]>([]);
 
   const lastFetchedUrlRef = useRef<string>("");
+  const fetchSeqRef = useRef<number>(0);
   const activeJobIdRef = useRef<string | null>(null);
   const sourcesMenuRef = useRef<HTMLDivElement | null>(null);
   const resMenuRef = useRef<HTMLDivElement | null>(null);
@@ -141,21 +142,26 @@ export const DownloaderTab: React.FC<DownloaderTabProps> = ({
       return;
     }
 
+    const seq = ++fetchSeqRef.current;
     lastFetchedUrlRef.current = trimmed;
     setIsFetchingMeta(true);
     setMetaError(null);
 
     try {
       const info = await fetchUrlMetadata(trimmed);
+      if (fetchSeqRef.current !== seq) return;
       setMetadata(info);
       setResOpen(false);
       if (!info.resolutions.some((r) => r.id === selectedResolution)) {
         setSelectedResolution("best");
       }
     } catch (err) {
+      if (fetchSeqRef.current !== seq) return;
       setMetaError(typeof err === "string" ? err : String(err));
     } finally {
-      setIsFetchingMeta(false);
+      if (fetchSeqRef.current === seq) {
+        setIsFetchingMeta(false);
+      }
     }
   };
 
@@ -187,9 +193,11 @@ export const DownloaderTab: React.FC<DownloaderTabProps> = ({
   };
 
   const handleClearUrl = () => {
+    fetchSeqRef.current += 1;
     setUrl("");
     setMetadata(null);
     setMetaError(null);
+    setIsFetchingMeta(false);
     lastFetchedUrlRef.current = "";
   };
 

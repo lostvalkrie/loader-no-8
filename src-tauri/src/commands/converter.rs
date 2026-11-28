@@ -2,9 +2,11 @@ use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 use serde_json::Value;
 use tauri::{AppHandle, Emitter, State};
+use tokio::sync::Semaphore;
+
 use crate::models::{
     ConvertBatchRequest, ConvertBatchResult, ConvertProgressEvent, LocalMediaFile, SavedFileRecord,
 };
@@ -203,13 +205,24 @@ async fn probe_single_file(path_str: &str) -> Result<LocalMediaFile, String> {
 
 #[tauri::command]
 pub async fn probe_local_files(paths: Vec<String>) -> Result<Vec<LocalMediaFile>, String> {
-    let mut items = Vec::new();
+    let semaphore = Arc::new(Semaphore::new(6));
+    let mut handles = Vec::new();
+
     for p in paths {
-        let trimmed = p.trim();
+        let trimmed = p.trim().to_string();
         if trimmed.is_empty() {
             continue;
         }
-        if let Ok(probed) = probe_single_file(trimmed).await {
+        let sem = Arc::clone(&semaphore);
+        handles.push(tokio::spawn(async move {
+            let _permit = sem.acquire_owned().await.ok()?;
+            probe_single_file(&trimmed).await.ok()
+        }));
+    }
+
+    let mut items = Vec::new();
+    for handle in handles {
+        if let Ok(Some(probed)) = handle.await {
             items.push(probed);
         }
     }
@@ -839,6 +852,7 @@ pub async fn start_conversion(
 
         let mut rx = spawn_process_line_reader(&mut child);
         let started_at = Instant::now();
+        let mut last_emit: Option<Instant> = None;
         let mut ff_prog = FfmpegProgressState::new("--");
         let mut current_percent: f64 = 0.0;
         let mut last_stderr = String::new();
@@ -879,6 +893,13 @@ pub async fn start_conversion(
                     current_percent = 50.0;
                     "--:--".to_string()
                 };
+
+                if let Some(prev) = last_emit {
+                    if prev.elapsed() < Duration::from_millis(90) {
+                        continue;
+                    }
+                }
+                last_emit = Some(Instant::now());
 
                 let overall =
                     (((idx as f64) + (current_percent / 100.0)) / (total_files as f64)) * 100.0;

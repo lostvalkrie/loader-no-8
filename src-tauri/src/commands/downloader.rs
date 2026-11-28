@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 use serde_json::Value;
 use tauri::{AppHandle, Emitter, State};
 use crate::models::{
@@ -326,11 +326,39 @@ pub async fn fetch_url_metadata(url: String) -> Result<MediaMetadata, String> {
     let resolved_url = resolve_pinterest_url(trimmed).await;
     let trimmed = resolved_url.as_str();
 
+    if let Some(pin) = try_fetch_pinterest_image_pin(trimmed).await {
+        let res_label = match (pin.width, pin.height) {
+            (Some(w), Some(h)) => format!("Original Image ({w}×{h})"),
+            _ => "Original Image".to_string(),
+        };
+        return Ok(MediaMetadata {
+            id: pin.pin_id,
+            url: trimmed.to_string(),
+            title: pin.title,
+            uploader: pin.uploader,
+            duration_secs: None,
+            duration_formatted: "IMAGE".to_string(),
+            thumbnail: Some(pin.image_url),
+            extractor: Some("Pinterest".to_string()),
+            view_count: None,
+            is_live: false,
+            resolutions: vec![ResolutionOption {
+                id: "best".to_string(),
+                label: res_label,
+                height: pin.height.map(|h| h as u32),
+                fps: None,
+                approx_size_bytes: None,
+            }],
+        });
+    }
+
     let output = silent_command("yt-dlp")
         .args([
             "--dump-json",
             "--no-playlist",
             "--no-warnings",
+            "--socket-timeout",
+            "15",
             "--encoding",
             "utf-8",
             trimmed,
@@ -344,32 +372,6 @@ pub async fn fetch_url_metadata(url: String) -> Result<MediaMetadata, String> {
         })?;
 
     if !output.status.success() {
-        if let Some(pin) = try_fetch_pinterest_image_pin(trimmed).await {
-            let res_label = match (pin.width, pin.height) {
-                (Some(w), Some(h)) => format!("Original Image ({w}×{h})"),
-                _ => "Original Image".to_string(),
-            };
-            return Ok(MediaMetadata {
-                id: pin.pin_id,
-                url: trimmed.to_string(),
-                title: pin.title,
-                uploader: pin.uploader,
-                duration_secs: None,
-                duration_formatted: "IMAGE".to_string(),
-                thumbnail: Some(pin.image_url),
-                extractor: Some("Pinterest".to_string()),
-                view_count: None,
-                is_live: false,
-                resolutions: vec![ResolutionOption {
-                    id: "best".to_string(),
-                    label: res_label,
-                    height: pin.height.map(|h| h as u32),
-                    fps: None,
-                    approx_size_bytes: None,
-                }],
-            });
-        }
-
         let stderr = String::from_utf8_lossy(&output.stderr);
         let err_line = stderr
             .lines()
@@ -653,32 +655,74 @@ fn build_yt_dlp_args(
     args
 }
 
-async fn probe_duration_secs(file_path: &Path) -> Option<f64> {
-    let output = silent_command("ffprobe")
+async fn probe_mp4_stream_info(file_path: &Path) -> (Option<f64>, bool) {
+    let Ok(output) = silent_command("ffprobe")
         .args([
             "-v",
-            "error",
-            "-show_entries",
-            "format=duration",
-            "-of",
-            "default=noprint_wrappers=1:nokey=1",
+            "quiet",
+            "-print_format",
+            "json",
+            "-show_format",
+            "-show_streams",
             &file_path.to_string_lossy(),
         ])
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
         .output()
         .await
-        .ok()?;
+    else {
+        return (None, false);
+    };
 
     if !output.status.success() {
-        return None;
+        return (None, false);
     }
 
-    String::from_utf8_lossy(&output.stdout)
-        .trim()
-        .parse::<f64>()
-        .ok()
-        .filter(|&d| d > 0.0)
+    let Ok(json) = serde_json::from_slice::<Value>(&output.stdout) else {
+        return (None, false);
+    };
+
+    let duration = json
+        .get("format")
+        .and_then(|f| f.get("duration"))
+        .and_then(|d| d.as_str())
+        .and_then(|s| s.parse::<f64>().ok())
+        .filter(|&d| d > 0.0);
+
+    let mut has_h264 = false;
+    let mut audio_compatible = true;
+
+    if let Some(streams) = json.get("streams").and_then(|s| s.as_array()) {
+        for stream in streams {
+            let codec_type = stream
+                .get("codec_type")
+                .and_then(|v| v.as_str())
+                .unwrap_or("");
+            let codec_name = stream
+                .get("codec_name")
+                .and_then(|v| v.as_str())
+                .unwrap_or("");
+            if codec_type == "video" {
+                let attached = stream
+                    .get("disposition")
+                    .and_then(|d| d.get("attached_pic"))
+                    .and_then(|a| a.as_i64())
+                    .unwrap_or(0)
+                    == 1;
+                if !attached {
+                    let pix_fmt = stream
+                        .get("pix_fmt")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("yuv420p");
+                    has_h264 = codec_name.eq_ignore_ascii_case("h264") && pix_fmt == "yuv420p";
+                }
+            } else if codec_type == "audio" && !codec_name.eq_ignore_ascii_case("aac") {
+                audio_compatible = false;
+            }
+        }
+    }
+
+    (duration, has_h264 && audio_compatible)
 }
 
 /// Forces universal H.264 (`libx264`, `yuv420p`) + AAC (`192k`) + `+faststart` MP4 transcoding
@@ -701,9 +745,9 @@ async fn transcode_to_compatible_mp4(
 
     let encoded_tmp = temp_dir.join(format!("{stem}.__h264_tmp__.mp4"));
     let final_staged_mp4 = temp_dir.join(format!("{stem}.mp4"));
-    let duration_secs = probe_duration_secs(src_file).await;
+    let (duration_secs, can_fast_remux) = probe_mp4_stream_info(src_file).await;
 
-    let args: Vec<String> = vec![
+    let mut args: Vec<String> = vec![
         "-y".into(),
         "-hide_banner".into(),
         "-nostdin".into(),
@@ -712,26 +756,40 @@ async fn transcode_to_compatible_mp4(
         "-nostats".into(),
         "-i".into(),
         src_file.to_string_lossy().to_string(),
-        "-vf".into(),
-        "scale=trunc(iw/2)*2:trunc(ih/2)*2".into(),
-        "-c:v".into(),
-        "libx264".into(),
-        "-preset".into(),
-        "fast".into(),
-        "-crf".into(),
-        "20".into(),
-        "-pix_fmt".into(),
-        "yuv420p".into(),
-        "-c:a".into(),
-        "aac".into(),
-        "-b:a".into(),
-        "192k".into(),
-        "-movflags".into(),
-        "+faststart".into(),
-        "-f".into(),
-        "mp4".into(),
-        encoded_tmp.to_string_lossy().to_string(),
     ];
+    if can_fast_remux {
+        args.extend([
+            "-c".into(),
+            "copy".into(),
+            "-movflags".into(),
+            "+faststart".into(),
+            "-f".into(),
+            "mp4".into(),
+            encoded_tmp.to_string_lossy().to_string(),
+        ]);
+    } else {
+        args.extend([
+            "-vf".into(),
+            "scale=trunc(iw/2)*2:trunc(ih/2)*2".into(),
+            "-c:v".into(),
+            "libx264".into(),
+            "-preset".into(),
+            "fast".into(),
+            "-crf".into(),
+            "20".into(),
+            "-pix_fmt".into(),
+            "yuv420p".into(),
+            "-c:a".into(),
+            "aac".into(),
+            "-b:a".into(),
+            "192k".into(),
+            "-movflags".into(),
+            "+faststart".into(),
+            "-f".into(),
+            "mp4".into(),
+            encoded_tmp.to_string_lossy().to_string(),
+        ]);
+    }
 
     let mut child = silent_command("ffmpeg")
         .args(&args)
@@ -747,6 +805,7 @@ async fn transcode_to_compatible_mp4(
 
     let mut rx = spawn_process_line_reader(&mut child);
     let started_at = Instant::now();
+    let mut last_emit: Option<Instant> = None;
     let mut ff_prog = FfmpegProgressState::new("FFmpeg");
     let mut last_stderr = String::new();
 
@@ -767,6 +826,12 @@ async fn transcode_to_compatible_mp4(
         }
 
         if ff_prog.feed_line(trimmed) {
+            if let Some(prev) = last_emit {
+                if prev.elapsed() < Duration::from_millis(90) {
+                    continue;
+                }
+            }
+            last_emit = Some(Instant::now());
             let encode_ratio = match duration_secs {
                 Some(d) if d > 0.0 => (ff_prog.out_time_secs / d).clamp(0.0, 0.99),
                 _ => 0.5,
@@ -799,7 +864,11 @@ async fn transcode_to_compatible_mp4(
                     downloaded_bytes: None,
                     total_bytes: None,
                     status: "postprocessing".to_string(),
-                    message: format!("Transcoding H.264 / AAC ({format_index}/{total_formats})..."),
+                    message: if can_fast_remux {
+                        format!("Remuxing MP4 faststart ({format_index}/{total_formats})...")
+                    } else {
+                        format!("Transcoding H.264 / AAC ({format_index}/{total_formats})...")
+                    },
                     output_path: None,
                 },
             );
@@ -1084,6 +1153,7 @@ pub async fn start_download(
 
         let mut last_stderr = String::new();
         let mut current_percent: f64 = 0.0;
+        let mut last_emit: Option<Instant> = None;
 
         while let Some((is_err, line)) = rx.recv().await {
             if state.download_cancelled.load(Ordering::SeqCst) {
@@ -1130,6 +1200,13 @@ pub async fn start_download(
                     };
                     let downloaded_bytes = parse_u64_opt(parts[3]);
                     let total_bytes = parse_u64_opt(parts[4]).or_else(|| parse_u64_opt(parts[5]));
+
+                    if let Some(prev) = last_emit {
+                        if prev.elapsed() < Duration::from_millis(90) {
+                            continue;
+                        }
+                    }
+                    last_emit = Some(Instant::now());
 
                     let overall = (((idx as f64) + (current_percent / 100.0))
                         / (total_formats as f64))
