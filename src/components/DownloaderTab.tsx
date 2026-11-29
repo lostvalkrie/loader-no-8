@@ -101,6 +101,7 @@ export const DownloaderTab: React.FC<DownloaderTabProps> = ({
 
   const [sourcesOpen, setSourcesOpen] = useState(false);
   const [resOpen, setResOpen] = useState(false);
+  const [tplOpen, setTplOpen] = useState(false);
 
   const [isDownloading, setIsDownloading] = useState(false);
   const [progress, setProgress] = useState<DownloadProgressEvent | null>(null);
@@ -112,6 +113,7 @@ export const DownloaderTab: React.FC<DownloaderTabProps> = ({
   const activeJobIdRef = useRef<string | null>(null);
   const sourcesMenuRef = useRef<HTMLDivElement | null>(null);
   const resMenuRef = useRef<HTMLDivElement | null>(null);
+  const tplMenuRef = useRef<HTMLDivElement | null>(null);
 
   const isImagePin = metadata?.durationFormatted === "IMAGE";
 
@@ -142,10 +144,11 @@ export const DownloaderTab: React.FC<DownloaderTabProps> = ({
   useEffect(() => {
     setIsAddingTemplate(false);
     setNewTemplateName("");
+    setTplOpen(false);
   }, [isImagePin]);
 
   useEffect(() => {
-    if (!sourcesOpen && !resOpen) return;
+    if (!sourcesOpen && !resOpen && !tplOpen) return;
 
     const handlePointerDown = (event: MouseEvent) => {
       const target = event.target as Node;
@@ -163,12 +166,22 @@ export const DownloaderTab: React.FC<DownloaderTabProps> = ({
       ) {
         setResOpen(false);
       }
+      if (
+        tplOpen &&
+        tplMenuRef.current &&
+        !tplMenuRef.current.contains(target)
+      ) {
+        setTplOpen(false);
+        setIsAddingTemplate(false);
+      }
     };
 
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key === "Escape") {
         setSourcesOpen(false);
         setResOpen(false);
+        setTplOpen(false);
+        setIsAddingTemplate(false);
       }
     };
 
@@ -178,7 +191,7 @@ export const DownloaderTab: React.FC<DownloaderTabProps> = ({
       document.removeEventListener("mousedown", handlePointerDown);
       document.removeEventListener("keydown", handleKeyDown);
     };
-  }, [sourcesOpen, resOpen]);
+  }, [sourcesOpen, resOpen, tplOpen]);
 
   // Listen to real-time download-progress events from Rust
   useEffect(() => {
@@ -303,8 +316,10 @@ export const DownloaderTab: React.FC<DownloaderTabProps> = ({
     .map((f) => f.id);
   const activeTemplates = isImagePin ? imageTemplates : mediaTemplates;
 
-  const getFormatLabel = (id: string) =>
-    activeFormatDefs.find((f) => f.id === id)?.label ?? id.toUpperCase();
+  const getFormatLabel = (id: string | undefined) => {
+    if (!id) return "";
+    return activeFormatDefs.find((f) => f.id === id)?.label ?? id.toUpperCase();
+  };
 
   const joinFormatLabels = (ids: string[]) => ids.map(getFormatLabel).join(" + ");
 
@@ -314,6 +329,9 @@ export const DownloaderTab: React.FC<DownloaderTabProps> = ({
     (tpl.kind !== "media" ||
       !tpl.resolution ||
       tpl.resolution === selectedResolution);
+
+  const activeMatchedTemplate =
+    activeTemplates.find((tpl) => isTemplateActive(tpl)) ?? null;
 
   const applyTemplate = (tpl: DownloadTemplate) => {
     if (tpl.kind === "image") {
@@ -352,6 +370,7 @@ export const DownloaderTab: React.FC<DownloaderTabProps> = ({
     setActiveTemplates((prev) => [...prev, created]);
     setIsAddingTemplate(false);
     setNewTemplateName("");
+    setTplOpen(false);
   };
 
   const handleDeleteTemplate = (id: string) => {
@@ -564,6 +583,8 @@ export const DownloaderTab: React.FC<DownloaderTabProps> = ({
               onClick={() => {
                 setSourcesOpen((prev) => !prev);
                 setResOpen(false);
+                setTplOpen(false);
+                setIsAddingTemplate(false);
               }}
               aria-expanded={sourcesOpen}
               aria-haspopup="true"
@@ -771,11 +792,223 @@ export const DownloaderTab: React.FC<DownloaderTabProps> = ({
                 : "Multi-Format Output Selection"}
             </h3>
             <span className="rounded-full border border-[#00F0B5]/40 bg-[#00F0B5]/12 px-2 py-0.5 font-mono text-[11px] font-semibold text-[#00F0B5]">
-              {activeFormats.length} active
+              {orderedActiveFormats.length} active
             </span>
           </div>
 
           <div className="flex flex-wrap items-center gap-2 text-xs">
+            {/* Templates Dropdown + Save Current */}
+            <div ref={tplMenuRef} className="relative mr-1 flex items-center gap-1.5">
+              <span className="text-[11px] font-medium text-[#94A3B8]">
+                Templates:
+              </span>
+              <div
+                className={`inline-flex items-stretch rounded-lg border bg-[#222730] transition ${
+                  tplOpen
+                    ? "border-[#00F0B5] shadow-[0_0_12px_rgba(0,240,181,0.12)]"
+                    : "border-[#2A303C] hover:border-[#00F0B5]/70"
+                }`}
+              >
+                <button
+                  type="button"
+                  onClick={() => {
+                    setTplOpen((prev) => {
+                      const next = !prev;
+                      if (!next) setIsAddingTemplate(false);
+                      return next;
+                    });
+                    setResOpen(false);
+                    setSourcesOpen(false);
+                  }}
+                  aria-expanded={tplOpen}
+                  aria-haspopup="listbox"
+                  className={`inline-flex cursor-pointer items-center gap-1.5 rounded-l-lg px-2.5 py-1 font-mono text-xs font-medium transition ${
+                    tplOpen || activeMatchedTemplate
+                      ? "text-[#00F0B5]"
+                      : "text-[#F1F5F9] hover:text-[#00F0B5]"
+                  }`}
+                >
+                  <Bookmark className="h-3.5 w-3.5 shrink-0 text-[#00F0B5]" />
+                  <span className="max-w-36 truncate">
+                    {activeMatchedTemplate
+                      ? activeMatchedTemplate.name
+                      : `Presets (${activeTemplates.length})`}
+                  </span>
+                  <ChevronDown
+                    className={`h-3.5 w-3.5 text-[#94A3B8] transition-transform duration-150 ${
+                      tplOpen ? "rotate-180 text-[#00F0B5]" : ""
+                    }`}
+                  />
+                </button>
+
+                <span className="my-1 w-px bg-[#2A303C]" />
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    setNewTemplateName("");
+                    setIsAddingTemplate(true);
+                    setTplOpen(true);
+                    setResOpen(false);
+                    setSourcesOpen(false);
+                  }}
+                  disabled={orderedActiveFormats.length === 0}
+                  title="Save current format selection as a template"
+                  className="inline-flex cursor-pointer items-center gap-1 rounded-r-lg px-2.5 py-1 text-[11px] font-medium text-[#F1F5F9] transition hover:text-[#00F0B5] disabled:cursor-not-allowed disabled:opacity-40"
+                >
+                  <Plus className="h-3 w-3 text-[#00F0B5]" />
+                  <span>Save current</span>
+                </button>
+              </div>
+
+              {tplOpen && (
+                <div
+                  role="listbox"
+                  aria-label={
+                    isImagePin ? "Image templates" : "Download templates"
+                  }
+                  className="absolute top-full right-0 z-30 mt-1.5 w-72 overflow-hidden rounded-xl border border-[#2A303C] bg-[#1A1E24] p-1.5 shadow-[0_14px_34px_rgba(0,0,0,0.6)]"
+                >
+                  <div className="mb-1 flex items-center justify-between px-2 py-1">
+                    <span className="text-[10px] font-semibold uppercase tracking-wider text-[#94A3B8]">
+                      {isImagePin ? "Image Templates" : "Download Templates"}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={handleRestoreDefaultTemplates}
+                      className="cursor-pointer text-[10px] font-medium text-[#94A3B8] transition hover:text-[#00F0B5]"
+                    >
+                      Restore defaults
+                    </button>
+                  </div>
+
+                  {activeTemplates.length === 0 ? (
+                    <div className="px-2 py-2.5 text-[11px] text-[#94A3B8]">
+                      No saved templates yet — click{" "}
+                      <span className="text-[#F1F5F9]">+ Save current</span> to
+                      add one.
+                    </div>
+                  ) : (
+                    <div className="max-h-56 space-y-0.5 overflow-y-auto">
+                      {activeTemplates.map((tpl) => {
+                        const active = isTemplateActive(tpl);
+                        return (
+                          <div
+                            key={tpl.id}
+                            className={`flex items-center justify-between gap-1 rounded-lg px-2 py-1.5 transition ${
+                              active
+                                ? "bg-[#00F0B5]/12 text-[#00F0B5]"
+                                : "text-[#F1F5F9]/90 hover:bg-[#222730]"
+                            }`}
+                          >
+                            <button
+                              type="button"
+                              role="option"
+                              aria-selected={active}
+                              onClick={() => {
+                                applyTemplate(tpl);
+                                setTplOpen(false);
+                                setIsAddingTemplate(false);
+                              }}
+                              title={joinFormatLabels(tpl.formats)}
+                              className="flex min-w-0 flex-1 cursor-pointer items-center justify-between gap-2 text-left"
+                            >
+                              <div className="min-w-0">
+                                <div className="flex items-center gap-1.5 font-mono text-xs font-semibold">
+                                  <span className="truncate">{tpl.name}</span>
+                                  {tpl.kind === "media" &&
+                                    tpl.resolution &&
+                                    tpl.resolution !== "best" && (
+                                      <span className="shrink-0 rounded bg-[#121417]/90 px-1 py-0.5 text-[10px] leading-none text-[#94A3B8]">
+                                        {tpl.resolution}p
+                                      </span>
+                                    )}
+                                </div>
+                                <div className="truncate text-[10px] text-[#94A3B8]">
+                                  {joinFormatLabels(tpl.formats)}
+                                </div>
+                              </div>
+                              {active && (
+                                <Check className="h-3.5 w-3.5 shrink-0 text-[#00F0B5]" />
+                              )}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                handleDeleteTemplate(tpl.id);
+                              }}
+                              title="Remove template"
+                              className="cursor-pointer rounded p-1 text-[#94A3B8] transition hover:bg-[#121417]/70 hover:text-rose-300"
+                            >
+                              <X className="h-3 w-3" />
+                            </button>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+
+                  {isAddingTemplate ? (
+                    <div className="mt-1.5 space-y-1.5 border-t border-[#2A303C] p-1.5 pt-2">
+                      <input
+                        type="text"
+                        value={newTemplateName}
+                        onChange={(e) => setNewTemplateName(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === "Enter") {
+                            handleSaveTemplate();
+                          } else if (e.key === "Escape") {
+                            e.stopPropagation();
+                            setIsAddingTemplate(false);
+                          }
+                        }}
+                        placeholder={buildSuggestedTemplateName()}
+                        autoFocus
+                        maxLength={36}
+                        className="w-full rounded-md border border-[#2A303C] bg-[#222730] px-2.5 py-1 text-xs text-[#F1F5F9] placeholder-[#94A3B8]/60 outline-none focus:border-[#00F0B5]"
+                      />
+                      <div className="flex items-center justify-end gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => setIsAddingTemplate(false)}
+                          className="cursor-pointer rounded-md border border-[#2A303C] bg-[#222730] px-2.5 py-1 text-[11px] text-[#94A3B8] transition hover:text-[#F1F5F9]"
+                        >
+                          Cancel
+                        </button>
+                        <button
+                          type="button"
+                          onClick={handleSaveTemplate}
+                          disabled={orderedActiveFormats.length === 0}
+                          className="cursor-pointer rounded-md bg-[#00F0B5] px-2.5 py-1 text-[11px] font-bold text-[#121417] transition hover:bg-[#06BF9A] disabled:cursor-not-allowed disabled:opacity-40"
+                        >
+                          Save
+                        </button>
+                      </div>
+                    </div>
+                  ) : (
+                    orderedActiveFormats.length > 0 && (
+                      <div className="mt-1 border-t border-[#2A303C] pt-1">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setNewTemplateName("");
+                            setIsAddingTemplate(true);
+                          }}
+                          className="flex w-full cursor-pointer items-center gap-1.5 rounded-lg px-2 py-1.5 text-[11px] font-medium text-[#00F0B5] transition hover:bg-[#222730]"
+                        >
+                          <Plus className="h-3.5 w-3.5" />
+                          <span>
+                            Save current ({joinFormatLabels(orderedActiveFormats)})
+                          </span>
+                        </button>
+                      </div>
+                    )
+                  )}
+                </div>
+              )}
+            </div>
+
             {!metadata && (
               <div
                 ref={resMenuRef}
@@ -789,6 +1022,8 @@ export const DownloaderTab: React.FC<DownloaderTabProps> = ({
                   onClick={() => {
                     setResOpen((prev) => !prev);
                     setSourcesOpen(false);
+                    setTplOpen(false);
+                    setIsAddingTemplate(false);
                   }}
                   aria-expanded={resOpen}
                   aria-haspopup="listbox"
@@ -841,10 +1076,10 @@ export const DownloaderTab: React.FC<DownloaderTabProps> = ({
                 )}
               </div>
             )}
-            {activeFormats.length > 1 && (
+            {orderedActiveFormats.length > 1 && (
               <button
                 type="button"
-                onClick={() => setActiveFormats([activeFormats[0]])}
+                onClick={() => setActiveFormats([orderedActiveFormats[0]])}
                 className="cursor-pointer rounded-md border border-[#2A303C] bg-[#222730] px-2.5 py-1 text-[11px] font-medium text-[#94A3B8] transition hover:border-[#00F0B5] hover:text-[#F1F5F9]"
               >
                 Reset to 1
@@ -888,124 +1123,6 @@ export const DownloaderTab: React.FC<DownloaderTabProps> = ({
             )}
           </>
         )}
-
-        <div className="mt-3.5 rounded-lg border border-[#2A303C]/80 bg-[#121417]/70 px-3 py-2.5">
-          <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
-            <div className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-[#94A3B8]">
-              <Bookmark className="h-3.5 w-3.5 text-[#00F0B5]" />
-              <span>
-                {isImagePin ? "Image Templates" : "Download Templates"}
-              </span>
-            </div>
-            <div className="flex items-center gap-2">
-              {activeTemplates.length === 0 && (
-                <button
-                  type="button"
-                  onClick={handleRestoreDefaultTemplates}
-                  className="cursor-pointer text-[11px] font-medium text-[#94A3B8] transition hover:text-[#00F0B5]"
-                >
-                  Restore defaults
-                </button>
-              )}
-              {!isAddingTemplate && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setNewTemplateName("");
-                    setIsAddingTemplate(true);
-                  }}
-                  disabled={orderedActiveFormats.length === 0}
-                  className="inline-flex cursor-pointer items-center gap-1 rounded-md border border-[#2A303C] bg-[#222730] px-2 py-0.5 text-[11px] font-medium text-[#F1F5F9] transition hover:border-[#00F0B5] hover:text-[#00F0B5] disabled:cursor-not-allowed disabled:opacity-40"
-                >
-                  <Plus className="h-3 w-3 text-[#00F0B5]" />
-                  <span>Save current</span>
-                </button>
-              )}
-            </div>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-1.5">
-            {activeTemplates.map((tpl) => {
-              const active = isTemplateActive(tpl);
-              return (
-                <div
-                  key={tpl.id}
-                  className={`inline-flex items-center rounded-md border text-xs transition ${
-                    active
-                      ? "border-[#00F0B5] bg-[#00F0B5]/12 text-[#00F0B5]"
-                      : "border-[#2A303C] bg-[#222730] text-[#F1F5F9] hover:border-[#00F0B5]/60"
-                  }`}
-                >
-                  <button
-                    type="button"
-                    onClick={() => applyTemplate(tpl)}
-                    title={joinFormatLabels(tpl.formats)}
-                    className="inline-flex cursor-pointer items-center gap-1.5 px-2.5 py-1 font-mono text-[11px] font-semibold"
-                  >
-                    <span>{tpl.name}</span>
-                    {tpl.kind === "media" &&
-                      tpl.resolution &&
-                      tpl.resolution !== "best" && (
-                        <span className="rounded bg-[#121417]/80 px-1 py-0.5 text-[10px] leading-none text-[#94A3B8]">
-                          {tpl.resolution}p
-                        </span>
-                      )}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => handleDeleteTemplate(tpl.id)}
-                    title="Remove template"
-                    className="cursor-pointer pr-1.5 pl-0.5 text-[#94A3B8] transition hover:text-rose-300"
-                  >
-                    <X className="h-3 w-3" />
-                  </button>
-                </div>
-              );
-            })}
-
-            {activeTemplates.length === 0 && !isAddingTemplate && (
-              <span className="text-[11px] text-[#94A3B8]">
-                No saved templates yet — click &ldquo;Save current&rdquo; to add
-                one.
-              </span>
-            )}
-          </div>
-
-          {isAddingTemplate && (
-            <div className="mt-2 flex flex-wrap items-center gap-1.5 border-t border-[#2A303C]/70 pt-2">
-              <input
-                type="text"
-                value={newTemplateName}
-                onChange={(e) => setNewTemplateName(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter") {
-                    handleSaveTemplate();
-                  } else if (e.key === "Escape") {
-                    setIsAddingTemplate(false);
-                  }
-                }}
-                placeholder={buildSuggestedTemplateName()}
-                autoFocus
-                maxLength={36}
-                className="min-w-44 flex-1 rounded-md border border-[#2A303C] bg-[#222730] px-2.5 py-1 text-xs text-[#F1F5F9] placeholder-[#94A3B8]/60 outline-none focus:border-[#00F0B5]"
-              />
-              <button
-                type="button"
-                onClick={handleSaveTemplate}
-                className="cursor-pointer rounded-md bg-[#00F0B5] px-2.5 py-1 text-[11px] font-bold text-[#121417] transition hover:bg-[#06BF9A]"
-              >
-                Save
-              </button>
-              <button
-                type="button"
-                onClick={() => setIsAddingTemplate(false)}
-                className="cursor-pointer rounded-md border border-[#2A303C] bg-[#222730] px-2.5 py-1 text-[11px] text-[#94A3B8] transition hover:text-[#F1F5F9]"
-              >
-                Cancel
-              </button>
-            </div>
-          )}
-        </div>
 
         {/* Action & Live Telemetry Bar */}
         <div className="mt-4 flex flex-wrap items-center justify-between gap-3 border-t border-[#2A303C] pt-4">
@@ -1056,7 +1173,9 @@ export const DownloaderTab: React.FC<DownloaderTabProps> = ({
                 <span>
                   {orderedActiveFormats.length > 1
                     ? `Download ${orderedActiveFormats.length} Formats`
-                    : `Download ${getFormatLabel(orderedActiveFormats[0])}`}
+                    : orderedActiveFormats.length === 1
+                      ? `Download ${getFormatLabel(orderedActiveFormats[0])}`
+                      : "Download"}
                 </span>
               </button>
             )}
