@@ -2188,7 +2188,7 @@ mod tests {
             Some("664281013778109217".to_string())
         );
         assert_eq!(
-            extract_pinterest_pin_id("https://ru.pinterest.com/pin/my-cool-pin--2885187256207927/?mt=login"),
+            extract_pinterest_pin_id("https://de.pinterest.com/pin/my-cool-pin--2885187256207927/?mt=login"),
             Some("2885187256207927".to_string())
         );
         assert_eq!(
