@@ -24,6 +24,7 @@ import {
   probeLocalFiles,
   startConversion,
 } from "../api/tauri";
+import { recordSavedFilesStats } from "../stats";
 import {
   CONVERTER_TARGETS,
   QUALITY_PRESETS,
@@ -256,6 +257,9 @@ export const ConverterTab: React.FC<ConverterTabProps> = ({
         outputDir,
       });
 
+      if (result.savedFiles.length > 0) {
+        recordSavedFilesStats(result.savedFiles, "convert");
+      }
       if (result.errors.length > 0) {
         setBatchError(result.errors.join(" | "));
       }

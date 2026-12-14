@@ -1,5 +1,6 @@
 import React from "react";
 import {
+  BarChart3,
   Download,
   FolderOpen,
   FolderCog,
@@ -18,6 +19,9 @@ interface HeaderProps {
   deps: DependencyStatus | null;
   isDownloading: boolean;
   isConverting: boolean;
+  statsOpen: boolean;
+  onToggleStats: () => void;
+  totalProcessedFiles: number;
 }
 
 export const Header: React.FC<HeaderProps> = ({
@@ -29,6 +33,9 @@ export const Header: React.FC<HeaderProps> = ({
   deps,
   isDownloading,
   isConverting,
+  statsOpen,
+  onToggleStats,
+  totalProcessedFiles,
 }) => {
   const coreReady = Boolean(deps?.ytDlpInstalled && deps?.ffmpegInstalled);
 
@@ -119,6 +126,27 @@ export const Header: React.FC<HeaderProps> = ({
             <span>Format Converter</span>
             {isConverting && (
               <span className="h-2 w-2 animate-pulse rounded-full bg-[#00F0B5] shadow-[0_0_8px_#00F0B5]" />
+            )}
+          </button>
+
+          <button
+            type="button"
+            onClick={onToggleStats}
+            aria-expanded={statsOpen}
+            className={`relative flex cursor-pointer items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition-all duration-150 ${
+              statsOpen
+                ? "kaiju-pill-active border text-[#00F0B5]"
+                : "border border-transparent text-[#94A3B8] hover:text-[#F1F5F9]"
+            }`}
+          >
+            <BarChart3
+              className={`h-3.5 w-3.5 ${statsOpen ? "text-[#00F0B5]" : ""}`}
+            />
+            <span>Stats</span>
+            {totalProcessedFiles > 0 && (
+              <span className="rounded-full bg-[#00F0B5]/15 px-1.5 py-0.5 font-mono text-[10px] font-bold text-[#00F0B5]">
+                {totalProcessedFiles}
+              </span>
             )}
           </button>
         </nav>

@@ -1,7 +1,8 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
-import { RefreshCw } from "lucide-react";
+import { BarChart3, RefreshCw, Trash2, X } from "lucide-react";
 import {
   checkDependencies,
+  formatBytes,
   getSettings,
   openFolder,
   pickOutputFolder,
@@ -12,6 +13,12 @@ import { ConverterTab } from "./components/ConverterTab";
 import { DependencyBanner } from "./components/DependencyBanner";
 import { DownloaderTab } from "./components/DownloaderTab";
 import { Header } from "./components/Header";
+import {
+  loadUsageStats,
+  resetUsageStats,
+  STATS_UPDATED_EVENT,
+  type UsageStats,
+} from "./stats";
 import type { DependencyStatus } from "./types";
 
 export const App: React.FC = () => {
@@ -24,7 +31,15 @@ export const App: React.FC = () => {
   const [isConverting, setIsConverting] = useState(false);
   const [isUpdatingYtDlp, setIsUpdatingYtDlp] = useState(false);
   const [ytDlpUpdateNote, setYtDlpUpdateNote] = useState<string | null>(null);
+  const [statsOpen, setStatsOpen] = useState(false);
+  const [usageStats, setUsageStats] = useState<UsageStats>(() => loadUsageStats());
   const autoCheckTriggeredRef = useRef(false);
+
+  useEffect(() => {
+    const refreshStats = () => setUsageStats(loadUsageStats());
+    window.addEventListener(STATS_UPDATED_EVENT, refreshStats);
+    return () => window.removeEventListener(STATS_UPDATED_EVENT, refreshStats);
+  }, []);
 
   const refreshDependencies = useCallback(async () => {
     try {
@@ -132,6 +147,11 @@ export const App: React.FC = () => {
         deps={deps}
         isDownloading={isDownloading}
         isConverting={isConverting}
+        statsOpen={statsOpen}
+        onToggleStats={() => setStatsOpen((prev) => !prev)}
+        totalProcessedFiles={
+          usageStats.downloadsCount + usageStats.conversionsCount
+        }
       />
 
       <DependencyBanner
@@ -144,6 +164,116 @@ export const App: React.FC = () => {
       />
 
       <main className="w-full flex-1 px-4 py-4 sm:px-6 sm:py-5 lg:px-8">
+        {statsOpen && (() => {
+          const totalFiles =
+            usageStats.downloadsCount + usageStats.conversionsCount;
+          const formatEntries = Object.entries(usageStats.formatCounts)
+            .sort((a, b) => b[1] - a[1])
+            .slice(0, 6);
+          const topCount = formatEntries[0]?.[1] ?? 1;
+          return (
+            <section className="mb-4 rounded-xl border border-[#00F0B5]/35 bg-[#1A1E24] p-4 shadow-[0_0_20px_rgba(0,240,181,0.06)]">
+              <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <BarChart3 className="h-4 w-4 text-[#00F0B5]" />
+                  <h2 className="text-xs font-semibold uppercase tracking-wider text-[#F1F5F9]">
+                    Session &amp; Local Statistics
+                  </h2>
+                </div>
+                <div className="flex items-center gap-2">
+                  {totalFiles > 0 && (
+                    <button
+                      type="button"
+                      onClick={resetUsageStats}
+                      className="inline-flex cursor-pointer items-center gap-1 rounded-md border border-[#2A303C] bg-[#222730] px-2.5 py-1 text-[11px] text-[#94A3B8] transition hover:border-rose-500/50 hover:text-rose-300"
+                    >
+                      <Trash2 className="h-3 w-3" />
+                      <span>Reset</span>
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => setStatsOpen(false)}
+                    className="cursor-pointer rounded-md border border-[#2A303C] bg-[#222730] p-1 text-[#94A3B8] transition hover:text-[#F1F5F9]"
+                  >
+                    <X className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
+                <div className="rounded-lg border border-[#2A303C] bg-[#121417] px-3 py-2">
+                  <div className="text-[10px] uppercase tracking-wider text-[#94A3B8]">
+                    Total Files
+                  </div>
+                  <div className="mt-0.5 font-mono text-base font-bold text-[#00F0B5]">
+                    {totalFiles}
+                  </div>
+                </div>
+                <div className="rounded-lg border border-[#2A303C] bg-[#121417] px-3 py-2">
+                  <div className="text-[10px] uppercase tracking-wider text-[#94A3B8]">
+                    Downloaded
+                  </div>
+                  <div className="mt-0.5 font-mono text-base font-bold text-[#F1F5F9]">
+                    {usageStats.downloadsCount}
+                  </div>
+                </div>
+                <div className="rounded-lg border border-[#2A303C] bg-[#121417] px-3 py-2">
+                  <div className="text-[10px] uppercase tracking-wider text-[#94A3B8]">
+                    Converted
+                  </div>
+                  <div className="mt-0.5 font-mono text-base font-bold text-[#F1F5F9]">
+                    {usageStats.conversionsCount}
+                  </div>
+                </div>
+                <div className="rounded-lg border border-[#2A303C] bg-[#121417] px-3 py-2">
+                  <div className="text-[10px] uppercase tracking-wider text-[#94A3B8]">
+                    Total Volume
+                  </div>
+                  <div className="mt-0.5 font-mono text-base font-bold text-[#00F0B5]">
+                    {formatBytes(usageStats.totalBytes)}
+                  </div>
+                </div>
+              </div>
+
+              {formatEntries.length > 0 ? (
+                <div className="mt-3 space-y-1.5 border-t border-[#2A303C]/80 pt-3">
+                  <div className="text-[10px] font-semibold uppercase tracking-wider text-[#94A3B8]">
+                    Top Formats
+                  </div>
+                  <div className="grid gap-1.5 sm:grid-cols-2">
+                    {formatEntries.map(([label, count]) => (
+                      <div
+                        key={label}
+                        className="flex items-center gap-2 rounded-md border border-[#2A303C]/70 bg-[#121417]/70 px-2.5 py-1.5"
+                      >
+                        <span className="w-28 truncate font-mono text-[11px] font-semibold text-[#F1F5F9]">
+                          {label}
+                        </span>
+                        <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-[#222730]">
+                          <div
+                            className="h-full rounded-full bg-[#00F0B5]"
+                            style={{
+                              width: `${Math.max(8, Math.round((count / topCount) * 100))}%`,
+                            }}
+                          />
+                        </div>
+                        <span className="w-7 text-right font-mono text-[11px] font-bold text-[#00F0B5]">
+                          {count}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              ) : (
+                <p className="mt-3 text-xs text-[#94A3B8]">
+                  No completed downloads or conversions yet. Processed files
+                  will appear here automatically.
+                </p>
+              )}
+            </section>
+          );
+        })()}
         <div className={activeTab === "downloader" ? "block" : "hidden"}>
           <DownloaderTab
             outputDir={outputDir}
