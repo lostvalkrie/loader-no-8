@@ -742,9 +742,135 @@ fn resolution_label_for_height(h: u32) -> String {
     }
 }
 
+const COOKIE_BROWSER_ORDER: &[&str] = &[
+    "zen",
+    "firefox",
+    "brave",
+    "chrome",
+    "edge",
+    "vivaldi",
+    "opera",
+    "chromium",
+];
+
+fn env_path(key: &str) -> Option<PathBuf> {
+    std::env::var_os(key)
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from)
+}
+
+fn browser_profile_candidates(browser: &str) -> Vec<PathBuf> {
+    #[cfg(target_os = "windows")]
+    {
+        let appdata = env_path("APPDATA");
+        let local_appdata = env_path("LOCALAPPDATA");
+        let candidate = match browser {
+            "zen" => appdata.map(|p| p.join("zen")),
+            "firefox" => appdata.map(|p| p.join("Mozilla").join("Firefox")),
+            "chrome" => local_appdata.map(|p| p.join("Google").join("Chrome").join("User Data")),
+            "edge" => local_appdata.map(|p| p.join("Microsoft").join("Edge").join("User Data")),
+            "brave" => local_appdata.map(|p| {
+                p.join("BraveSoftware")
+                    .join("Brave-Browser")
+                    .join("User Data")
+            }),
+            "vivaldi" => local_appdata.map(|p| p.join("Vivaldi").join("User Data")),
+            "opera" => appdata.map(|p| p.join("Opera Software").join("Opera Stable")),
+            "chromium" => local_appdata.map(|p| p.join("Chromium").join("User Data")),
+            _ => None,
+        };
+        return candidate.into_iter().collect();
+    }
+
+    #[cfg(target_os = "macos")]
+    {
+        let app_support = env_path("HOME").map(|p| p.join("Library").join("Application Support"));
+        let candidate = match browser {
+            "zen" => app_support.map(|p| p.join("zen")),
+            "firefox" => app_support.map(|p| p.join("Firefox")),
+            "chrome" => app_support.map(|p| p.join("Google").join("Chrome")),
+            "edge" => app_support.map(|p| p.join("Microsoft Edge")),
+            "brave" => app_support.map(|p| p.join("BraveSoftware").join("Brave-Browser")),
+            "vivaldi" => app_support.map(|p| p.join("Vivaldi")),
+            "opera" => app_support.map(|p| p.join("com.operasoftware.Opera")),
+            "chromium" => app_support.map(|p| p.join("Chromium")),
+            _ => None,
+        };
+        return candidate.into_iter().collect();
+    }
+
+    #[cfg(all(not(target_os = "windows"), not(target_os = "macos")))]
+    {
+        let home = env_path("HOME");
+        let xdg_config = env_path("XDG_CONFIG_HOME")
+            .or_else(|| home.as_ref().map(|h| h.join(".config")));
+        let mut dirs = Vec::new();
+        match browser {
+            "zen" => {
+                if let Some(cfg) = &xdg_config {
+                    dirs.push(cfg.join("zen"));
+                }
+                if let Some(h) = &home {
+                    dirs.push(h.join(".zen"));
+                    dirs.push(h.join(".var/app/app.zen_browser.zen/.zen"));
+                }
+            }
+            "firefox" => {
+                if let Some(h) = &home {
+                    dirs.push(h.join(".mozilla/firefox"));
+                    dirs.push(h.join(".var/app/org.mozilla.firefox/.mozilla/firefox"));
+                    dirs.push(h.join("snap/firefox/common/.mozilla/firefox"));
+                }
+            }
+            "chrome" => {
+                if let Some(cfg) = &xdg_config {
+                    dirs.push(cfg.join("google-chrome"));
+                }
+            }
+            "edge" => {
+                if let Some(cfg) = &xdg_config {
+                    dirs.push(cfg.join("microsoft-edge"));
+                }
+            }
+            "brave" => {
+                if let Some(cfg) = &xdg_config {
+                    dirs.push(cfg.join("BraveSoftware/Brave-Browser"));
+                }
+            }
+            "vivaldi" => {
+                if let Some(cfg) = &xdg_config {
+                    dirs.push(cfg.join("vivaldi"));
+                }
+            }
+            "opera" => {
+                if let Some(cfg) = &xdg_config {
+                    dirs.push(cfg.join("opera"));
+                }
+            }
+            "chromium" => {
+                if let Some(cfg) = &xdg_config {
+                    dirs.push(cfg.join("chromium"));
+                }
+            }
+            _ => {}
+        }
+        dirs
+    }
+}
+
+fn detect_installed_browsers() -> Vec<String> {
+    COOKIE_BROWSER_ORDER
+        .iter()
+        .filter(|id| browser_profile_candidates(id).iter().any(|p| p.is_dir()))
+        .map(|id| (*id).to_string())
+        .collect()
+}
+
 fn normalize_cookie_browser(raw: Option<&str>) -> Option<&'static str> {
     let lower = raw?.trim().to_ascii_lowercase();
     match lower.as_str() {
+        "auto" => Some("auto"),
+        "zen" => Some("zen"),
         "firefox" => Some("firefox"),
         "chrome" => Some("chrome"),
         "edge" => Some("edge"),
@@ -752,6 +878,34 @@ fn normalize_cookie_browser(raw: Option<&str>) -> Option<&'static str> {
         "opera" => Some("opera"),
         "vivaldi" => Some("vivaldi"),
         "chromium" => Some("chromium"),
+        _ => None,
+    }
+}
+
+fn resolve_cookie_browser_spec(browser: &str) -> Option<String> {
+    match browser {
+        "auto" => detect_installed_browsers()
+            .into_iter()
+            .next()
+            .and_then(|first| resolve_cookie_browser_spec(&first)),
+        "zen" => browser_profile_candidates("zen")
+            .into_iter()
+            .find(|p| p.is_dir())
+            .map(|p| format!("firefox:{}", p.display())),
+        "firefox" => {
+            let candidates = browser_profile_candidates("firefox");
+            if let Some(existing) = candidates.iter().find(|p| p.is_dir()) {
+                let is_flatpak_or_snap = existing.to_string_lossy().contains(".var/app")
+                    || existing.to_string_lossy().contains("/snap/");
+                if is_flatpak_or_snap {
+                    return Some(format!("firefox:{}", existing.display()));
+                }
+            }
+            Some("firefox".to_string())
+        }
+        "chrome" | "edge" | "brave" | "opera" | "vivaldi" | "chromium" => {
+            Some(browser.to_string())
+        }
         _ => None,
     }
 }
@@ -765,8 +919,8 @@ fn append_cookie_args(
         args.extend(["--cookies".into(), file.to_string()]);
         return;
     }
-    if let Some(browser) = normalize_cookie_browser(cookie_browser) {
-        args.extend(["--cookies-from-browser".into(), browser.to_string()]);
+    if let Some(spec) = normalize_cookie_browser(cookie_browser).and_then(resolve_cookie_browser_spec) {
+        args.extend(["--cookies-from-browser".into(), spec]);
     }
 }
 
@@ -783,6 +937,9 @@ fn youtube_feed_target(feed: &str) -> Option<&'static str> {
 
 fn format_yt_dlp_stderr(stderr: &[u8], fallback: &str) -> String {
     let text = String::from_utf8_lossy(stderr);
+    if text.contains("Extracted 0 cookies") || text.contains("Login details are needed") {
+        return "No active YouTube cookies found in the selected browser. Open YouTube there or pick cookies.txt.".to_string();
+    }
     let err_line = text
         .lines()
         .rev()
@@ -863,23 +1020,16 @@ fn parse_youtube_picks_json(raw: &str, limit: usize) -> Result<Vec<YoutubePickIt
 }
 
 #[tauri::command]
-pub async fn fetch_youtube_picks(
-    request: YoutubePicksRequest,
+pub fn detect_cookie_browsers() -> Vec<String> {
+    detect_installed_browsers()
+}
+
+async fn run_yt_dlp_picks(
+    target: &str,
+    limit: u32,
+    cookie_browser: Option<&str>,
+    cookie_file: Option<&str>,
 ) -> Result<Vec<YoutubePickItem>, String> {
-    let target = youtube_feed_target(&request.feed)
-        .ok_or_else(|| "Unsupported YouTube feed preset.".to_string())?;
-    let limit = request.limit.unwrap_or(5).clamp(1, 15);
-    let has_cookie_file = request
-        .cookie_file
-        .as_deref()
-        .map(str::trim)
-        .is_some_and(|s| !s.is_empty());
-    let has_cookie_browser = normalize_cookie_browser(request.cookie_browser.as_deref()).is_some();
-
-    if !has_cookie_file && !has_cookie_browser {
-        return Err("Select a browser session or cookies.txt file first.".to_string());
-    }
-
     let limit_str = limit.to_string();
     let mut args: Vec<String> = vec![
         "--dump-single-json".into(),
@@ -892,11 +1042,7 @@ pub async fn fetch_youtube_picks(
         "--encoding".into(),
         "utf-8".into(),
     ];
-    append_cookie_args(
-        &mut args,
-        request.cookie_browser.as_deref(),
-        request.cookie_file.as_deref(),
-    );
+    append_cookie_args(&mut args, cookie_browser, cookie_file);
     args.push(target.to_string());
 
     let output = silent_command("yt-dlp")
@@ -923,6 +1069,50 @@ pub async fn fetch_youtube_picks(
         );
     }
     Ok(items)
+}
+
+#[tauri::command]
+pub async fn fetch_youtube_picks(
+    request: YoutubePicksRequest,
+) -> Result<Vec<YoutubePickItem>, String> {
+    let target = youtube_feed_target(&request.feed)
+        .ok_or_else(|| "Unsupported YouTube feed preset.".to_string())?;
+    let limit = request.limit.unwrap_or(5).clamp(1, 15);
+    let has_cookie_file = request
+        .cookie_file
+        .as_deref()
+        .map(str::trim)
+        .is_some_and(|s| !s.is_empty());
+    let browser = normalize_cookie_browser(request.cookie_browser.as_deref());
+
+    if has_cookie_file {
+        return run_yt_dlp_picks(target, limit, None, request.cookie_file.as_deref()).await;
+    }
+
+    match browser {
+        Some("auto") => {
+            let detected = detect_installed_browsers();
+            if detected.is_empty() {
+                return Err(
+                    "No installed browsers detected. Pick cookies.txt or sign in to YouTube in Zen/Firefox/Chrome."
+                        .to_string(),
+                );
+            }
+            let mut last_err = None;
+            for candidate in detected {
+                match run_yt_dlp_picks(target, limit, Some(&candidate), None).await {
+                    Ok(items) => return Ok(items),
+                    Err(err) => last_err = Some(err),
+                }
+            }
+            Err(last_err.unwrap_or_else(|| {
+                "No signed-in YouTube session found in detected browsers. Try cookies.txt."
+                    .to_string()
+            }))
+        }
+        Some(specific) => run_yt_dlp_picks(target, limit, Some(specific), None).await,
+        None => Err("Select a browser session or cookies.txt file first.".to_string()),
+    }
 }
 
 #[tauri::command]
@@ -2381,9 +2571,10 @@ pub async fn cancel_download(state: State<'_, Arc<ProcessManager>>) -> Result<()
 #[cfg(test)]
 mod tests {
     use super::{
-        extract_audio_quality_info, extract_pinterest_pin_id, image_ext_from_url,
-        normalize_search_tokens, parse_archive_duration_secs, parse_youtube_picks_json,
-        percent_encode_path_segment, youtube_feed_target,
+        extract_audio_quality_info, extract_pinterest_pin_id, format_yt_dlp_stderr,
+        image_ext_from_url, normalize_cookie_browser, normalize_search_tokens,
+        parse_archive_duration_secs, parse_youtube_picks_json, percent_encode_path_segment,
+        youtube_feed_target,
     };
 
     #[test]
@@ -2460,7 +2651,10 @@ mod tests {
 
     #[test]
     fn parses_youtube_picks_and_feeds() {
+        assert_eq!(normalize_cookie_browser(Some("auto")), Some("auto"));
+        assert_eq!(normalize_cookie_browser(Some("Zen")), Some("zen"));
         assert_eq!(youtube_feed_target("rec"), Some(":ytrec"));
+        assert!(format_yt_dlp_stderr(b"Extracted 0 cookies from firefox\nERROR: Login details are needed", "fallback").contains("No active YouTube cookies"));
         assert_eq!(youtube_feed_target("liked"), Some(":ytfav"));
         assert_eq!(youtube_feed_target("watch_later"), Some(":ytwatchlater"));
         assert_eq!(youtube_feed_target("invalid"), None);

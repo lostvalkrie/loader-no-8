@@ -2,11 +2,17 @@ pub mod commands;
 pub mod models;
 pub mod utils;
 
+use commands::converter::{cancel_conversion, probe_local_files, start_conversion};
+use commands::downloader::{
+    cancel_download, detect_cookie_browsers, fetch_url_metadata, fetch_youtube_picks,
+    start_download,
+};
 use std::sync::Arc;
 use tauri::Manager;
-use commands::converter::{cancel_conversion, probe_local_files, start_conversion};
-use commands::downloader::{cancel_download, fetch_url_metadata, fetch_youtube_picks, start_download};
-use utils::{check_dependencies, get_settings, init_app_dirs, open_folder, set_output_dir, update_yt_dlp, ProcessManager};
+use utils::{
+    check_dependencies, get_settings, init_app_dirs, open_folder, set_output_dir, update_yt_dlp,
+    ProcessManager,
+};
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
@@ -26,6 +32,7 @@ pub fn run() {
             get_settings,
             set_output_dir,
             open_folder,
+            detect_cookie_browsers,
             fetch_url_metadata,
             fetch_youtube_picks,
             start_download,

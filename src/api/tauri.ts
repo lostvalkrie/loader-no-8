@@ -124,6 +124,10 @@ export async function pickCookiesFile(): Promise<string | null> {
   return typeof selected === "string" ? selected : null;
 }
 
+export async function detectCookieBrowsers(): Promise<string[]> {
+  return invoke<string[]>("detect_cookie_browsers");
+}
+
 export async function fetchUrlMetadata(
   url: string,
   cookieBrowser?: string | null,

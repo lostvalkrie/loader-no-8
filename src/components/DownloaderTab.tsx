@@ -29,6 +29,7 @@ import {
 } from "lucide-react";
 import {
   cancelDownload,
+  detectCookieBrowsers,
   fetchUrlMetadata,
   fetchYoutubePicks,
   formatBytes,
@@ -56,9 +57,11 @@ import {
 
 const MEDIA_TEMPLATES_STORAGE_KEY = "loader8.templates.media.v1";
 const IMAGE_TEMPLATES_STORAGE_KEY = "loader8.templates.image.v1";
-const YT_COOKIES_STORAGE_KEY = "loader8.yt_cookies.v1";
+const YT_COOKIES_STORAGE_KEY = "loader8.yt_cookies.v2";
 
 type CookieBrowser =
+  | "auto"
+  | "zen"
   | "firefox"
   | "chrome"
   | "edge"
@@ -71,6 +74,8 @@ type CookieBrowser =
 type YoutubeFeedId = "rec" | "liked" | "watch_later" | "subs" | "mix";
 
 const COOKIE_BROWSERS: { id: CookieBrowser; label: string }[] = [
+  { id: "auto", label: "Auto" },
+  { id: "zen", label: "Zen" },
   { id: "firefox", label: "Firefox" },
   { id: "chrome", label: "Chrome" },
   { id: "edge", label: "Edge" },
@@ -95,20 +100,20 @@ function loadCookiePrefs(): {
 } {
   try {
     const raw = window.localStorage.getItem(YT_COOKIES_STORAGE_KEY);
-    if (!raw) return { browser: "firefox", cookiesFile: null };
+    if (!raw) return { browser: "auto", cookiesFile: null };
     const parsed = JSON.parse(raw);
     const browser =
       typeof parsed?.browser === "string" &&
       COOKIE_BROWSERS.some((b) => b.id === parsed.browser)
         ? (parsed.browser as CookieBrowser)
-        : "firefox";
+        : "auto";
     const cookiesFile =
       typeof parsed?.cookiesFile === "string" && parsed.cookiesFile.trim()
         ? parsed.cookiesFile
         : null;
     return { browser, cookiesFile };
   } catch {
-    return { browser: "firefox", cookiesFile: null };
+    return { browser: "auto", cookiesFile: null };
   }
 }
 
@@ -175,6 +180,7 @@ export const DownloaderTab: React.FC<DownloaderTabProps> = ({
   );
   const [ytFeed, setYtFeed] = useState<YoutubeFeedId>("rec");
   const [ytLimit, setYtLimit] = useState<5 | 10>(5);
+  const [detectedBrowsers, setDetectedBrowsers] = useState<string[]>([]);
   const [ytPicks, setYtPicks] = useState<YoutubePickItem[]>([]);
   const [isFetchingPicks, setIsFetchingPicks] = useState(false);
   const [picksError, setPicksError] = useState<string | null>(null);
@@ -214,6 +220,12 @@ export const DownloaderTab: React.FC<DownloaderTabProps> = ({
       );
     } catch {}
   }, [imageTemplates]);
+
+  useEffect(() => {
+    detectCookieBrowsers()
+      .then((list) => setDetectedBrowsers(list))
+      .catch(() => {});
+  }, []);
 
   useEffect(() => {
     try {
@@ -872,11 +884,26 @@ export const DownloaderTab: React.FC<DownloaderTabProps> = ({
                 }
                 className="rounded-md border border-[#2A303C] bg-[#222730] px-2.5 py-1 font-mono text-xs text-[#F1F5F9] outline-none focus:border-[#00F0B5]"
               >
-                {COOKIE_BROWSERS.map((b) => (
-                  <option key={b.id || "none"} value={b.id}>
-                    {b.label}
-                  </option>
-                ))}
+                {COOKIE_BROWSERS.map((b) => {
+                  const detectedNames = detectedBrowsers
+                    .map(
+                      (id) =>
+                        COOKIE_BROWSERS.find((item) => item.id === id)?.label ??
+                        id,
+                    )
+                    .join(", ");
+                  const label =
+                    b.id === "auto"
+                      ? `Auto (${detectedNames || "none"})`
+                      : b.id && detectedBrowsers.includes(b.id)
+                        ? `${b.label} (found)`
+                        : b.label;
+                  return (
+                    <option key={b.id || "none"} value={b.id}>
+                      {label}
+                    </option>
+                  );
+                })}
               </select>
 
               <button
