@@ -137,7 +137,7 @@ export const App: React.FC = () => {
   };
 
   return (
-    <div className="min-h-screen bg-[#121417] text-[#F1F5F9] flex flex-col">
+    <div className="min-h-screen bg-[#AEA99D] text-[#1F1D1A] flex flex-col">
       <Header
         activeTab={activeTab}
         onSelectTab={setActiveTab}
@@ -172,11 +172,11 @@ export const App: React.FC = () => {
             .slice(0, 6);
           const topCount = formatEntries[0]?.[1] ?? 1;
           return (
-            <section className="mb-4 rounded-xl border border-[#00F0B5]/35 bg-[#1A1E24] p-4 shadow-[0_0_20px_rgba(0,240,181,0.06)]">
+            <section className="mb-4 rounded-xl border border-[#926761]/35 bg-[#BCB7AB] p-4 shadow-[0_0_20px_rgba(146,103,97,0.06)]">
               <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
                 <div className="flex items-center gap-2">
-                  <BarChart3 className="h-4 w-4 text-[#00F0B5]" />
-                  <h2 className="text-xs font-semibold uppercase tracking-wider text-[#F1F5F9]">
+                  <BarChart3 className="h-4 w-4 text-[#6E4641]" />
+                  <h2 className="text-xs font-semibold uppercase tracking-wider text-[#1F1D1A]">
                     Session &amp; Local Statistics
                   </h2>
                 </div>
@@ -185,7 +185,7 @@ export const App: React.FC = () => {
                     <button
                       type="button"
                       onClick={resetUsageStats}
-                      className="inline-flex cursor-pointer items-center gap-1 rounded-md border border-[#2A303C] bg-[#222730] px-2.5 py-1 text-[11px] text-[#94A3B8] transition hover:border-rose-500/50 hover:text-rose-300"
+                      className="inline-flex cursor-pointer items-center gap-1 rounded-md border border-[#8F8A7E] bg-[#C9C4B8] px-2.5 py-1 text-[11px] text-[#524D46] transition hover:border-rose-500/50 hover:text-rose-900"
                     >
                       <Trash2 className="h-3 w-3" />
                       <span>Reset</span>
@@ -194,7 +194,7 @@ export const App: React.FC = () => {
                   <button
                     type="button"
                     onClick={() => setStatsOpen(false)}
-                    className="cursor-pointer rounded-md border border-[#2A303C] bg-[#222730] p-1 text-[#94A3B8] transition hover:text-[#F1F5F9]"
+                    className="cursor-pointer rounded-md border border-[#8F8A7E] bg-[#C9C4B8] p-1 text-[#524D46] transition hover:text-[#1F1D1A]"
                   >
                     <X className="h-3.5 w-3.5" />
                   </button>
@@ -202,63 +202,63 @@ export const App: React.FC = () => {
               </div>
 
               <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
-                <div className="rounded-lg border border-[#2A303C] bg-[#121417] px-3 py-2">
-                  <div className="text-[10px] uppercase tracking-wider text-[#94A3B8]">
+                <div className="rounded-lg border border-[#8F8A7E] bg-[#AEA99D] px-3 py-2">
+                  <div className="text-[10px] uppercase tracking-wider text-[#524D46]">
                     Total Files
                   </div>
-                  <div className="mt-0.5 font-mono text-base font-bold text-[#00F0B5]">
+                  <div className="mt-0.5 font-mono text-base font-bold text-[#6E4641]">
                     {totalFiles}
                   </div>
                 </div>
-                <div className="rounded-lg border border-[#2A303C] bg-[#121417] px-3 py-2">
-                  <div className="text-[10px] uppercase tracking-wider text-[#94A3B8]">
+                <div className="rounded-lg border border-[#8F8A7E] bg-[#AEA99D] px-3 py-2">
+                  <div className="text-[10px] uppercase tracking-wider text-[#524D46]">
                     Downloaded
                   </div>
-                  <div className="mt-0.5 font-mono text-base font-bold text-[#F1F5F9]">
+                  <div className="mt-0.5 font-mono text-base font-bold text-[#1F1D1A]">
                     {usageStats.downloadsCount}
                   </div>
                 </div>
-                <div className="rounded-lg border border-[#2A303C] bg-[#121417] px-3 py-2">
-                  <div className="text-[10px] uppercase tracking-wider text-[#94A3B8]">
+                <div className="rounded-lg border border-[#8F8A7E] bg-[#AEA99D] px-3 py-2">
+                  <div className="text-[10px] uppercase tracking-wider text-[#524D46]">
                     Converted
                   </div>
-                  <div className="mt-0.5 font-mono text-base font-bold text-[#F1F5F9]">
+                  <div className="mt-0.5 font-mono text-base font-bold text-[#1F1D1A]">
                     {usageStats.conversionsCount}
                   </div>
                 </div>
-                <div className="rounded-lg border border-[#2A303C] bg-[#121417] px-3 py-2">
-                  <div className="text-[10px] uppercase tracking-wider text-[#94A3B8]">
+                <div className="rounded-lg border border-[#8F8A7E] bg-[#AEA99D] px-3 py-2">
+                  <div className="text-[10px] uppercase tracking-wider text-[#524D46]">
                     Total Volume
                   </div>
-                  <div className="mt-0.5 font-mono text-base font-bold text-[#00F0B5]">
+                  <div className="mt-0.5 font-mono text-base font-bold text-[#6E4641]">
                     {formatBytes(usageStats.totalBytes)}
                   </div>
                 </div>
               </div>
 
               {formatEntries.length > 0 ? (
-                <div className="mt-3 space-y-1.5 border-t border-[#2A303C]/80 pt-3">
-                  <div className="text-[10px] font-semibold uppercase tracking-wider text-[#94A3B8]">
+                <div className="mt-3 space-y-1.5 border-t border-[#8F8A7E]/80 pt-3">
+                  <div className="text-[10px] font-semibold uppercase tracking-wider text-[#524D46]">
                     Top Formats
                   </div>
                   <div className="grid gap-1.5 sm:grid-cols-2">
                     {formatEntries.map(([label, count]) => (
                       <div
                         key={label}
-                        className="flex items-center gap-2 rounded-md border border-[#2A303C]/70 bg-[#121417]/70 px-2.5 py-1.5"
+                        className="flex items-center gap-2 rounded-md border border-[#8F8A7E]/70 bg-[#AEA99D]/70 px-2.5 py-1.5"
                       >
-                        <span className="w-28 truncate font-mono text-[11px] font-semibold text-[#F1F5F9]">
+                        <span className="w-28 truncate font-mono text-[11px] font-semibold text-[#1F1D1A]">
                           {label}
                         </span>
-                        <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-[#222730]">
+                        <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-[#C9C4B8]">
                           <div
-                            className="h-full rounded-full bg-[#00F0B5]"
+                            className="h-full rounded-full bg-[#926761]"
                             style={{
                               width: `${Math.max(8, Math.round((count / topCount) * 100))}%`,
                             }}
                           />
                         </div>
-                        <span className="w-7 text-right font-mono text-[11px] font-bold text-[#00F0B5]">
+                        <span className="w-7 text-right font-mono text-[11px] font-bold text-[#6E4641]">
                           {count}
                         </span>
                       </div>
@@ -266,7 +266,7 @@ export const App: React.FC = () => {
                   </div>
                 </div>
               ) : (
-                <p className="mt-3 text-xs text-[#94A3B8]">
+                <p className="mt-3 text-xs text-[#524D46]">
                   No completed downloads or conversions yet. Processed files
                   will appear here automatically.
                 </p>
@@ -289,16 +289,16 @@ export const App: React.FC = () => {
         </div>
       </main>
 
-      <footer className="border-t border-[#2A303C]/60 bg-[#121417] px-4 py-2.5 sm:px-6 lg:px-8">
-        <div className="flex w-full flex-wrap items-center justify-between gap-2 font-mono text-[11px] text-[#94A3B8]">
-          <span>LOADER №8</span>
+      <footer className="border-t border-[#8F8A7E]/60 bg-[#AEA99D] px-4 py-2.5 sm:px-6 lg:px-8">
+        <div className="flex w-full flex-wrap items-center justify-between gap-2 font-mono text-[11px] text-[#524D46]">
+          <span>LOADER №9</span>
           <div className="flex flex-wrap items-center gap-4">
             <span className="inline-flex items-center gap-1.5">
               <span>
                 yt-dlp:{" "}
                 <strong
                   className={
-                    deps?.ytDlpInstalled ? "text-[#00F0B5]" : "text-amber-300"
+                    deps?.ytDlpInstalled ? "text-[#6E4641]" : "text-amber-900"
                   }
                 >
                   {deps?.ytDlpVersion ?? "missing"}
@@ -310,16 +310,16 @@ export const App: React.FC = () => {
                   onClick={() => handleUpdateYtDlp(true)}
                   disabled={isUpdatingYtDlp || isDownloading}
                   title="Check and update yt-dlp to latest release"
-                  className="inline-flex cursor-pointer items-center gap-1 rounded border border-[#2A303C] bg-[#1A1E24] px-1.5 py-0.5 text-[10px] text-[#94A3B8] transition hover:border-[#00F0B5] hover:text-[#00F0B5] disabled:cursor-not-allowed disabled:opacity-50"
+                  className="inline-flex cursor-pointer items-center gap-1 rounded border border-[#8F8A7E] bg-[#BCB7AB] px-1.5 py-0.5 text-[10px] text-[#524D46] transition hover:border-[#926761] hover:text-[#6E4641] disabled:cursor-not-allowed disabled:opacity-50"
                 >
                   <RefreshCw
-                    className={`h-2.5 w-2.5 ${isUpdatingYtDlp ? "animate-spin text-[#00F0B5]" : ""}`}
+                    className={`h-2.5 w-2.5 ${isUpdatingYtDlp ? "animate-spin text-[#6E4641]" : ""}`}
                   />
                   <span>{isUpdatingYtDlp ? "Updating" : "Update"}</span>
                 </button>
               )}
               {ytDlpUpdateNote && (
-                <span className="text-[10px] text-[#00F0B5]">
+                <span className="text-[10px] text-[#6E4641]">
                   ({ytDlpUpdateNote})
                 </span>
               )}
@@ -328,7 +328,7 @@ export const App: React.FC = () => {
               ffmpeg:{" "}
               <strong
                 className={
-                  deps?.ffmpegInstalled ? "text-[#00F0B5]" : "text-amber-300"
+                  deps?.ffmpegInstalled ? "text-[#6E4641]" : "text-amber-900"
                 }
               >
                 {deps?.ffmpegVersion

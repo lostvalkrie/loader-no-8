@@ -12,13 +12,13 @@
   "app": {
     "windows": [
       {
-        "title": "Loader \u21168",
+        "title": "Loader \u21169",
         "width": 1060,
         "height": 780,
         "minWidth": 640,
         "minHeight": 520,
         "resizable": true,
-        "backgroundColor": "#121417",
+        "backgroundColor": "#AEA99D",
         "dragDropEnabled": true
       }
     ],
@@ -28,13 +28,7 @@
   },
   "bundle": {
     "active": true,
-    "targets": [
-      "deb",
-      "msi",
-      "nsis",
-      "dmg",
-      "app"
-    ],
+    "targets": ["deb", "msi", "nsis", "dmg", "app"],
     "icon": [
       "icons/32x32.png",
       "icons/128x128.png",

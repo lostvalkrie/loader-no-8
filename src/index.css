@@ -1,61 +1,77 @@
 @import "tailwindcss";
 
 @layer base {
-  :root {
-    --bg-armor-deep: #121417;
-    --bg-armor-panel: #1A1E24;
-    --bg-armor-input: #222730;
-    --border-armor: #2A303C;
-    --kaiju-cyan: #00F0B5;
-    --kaiju-teal: #06BF9A;
-    --text-primary: #F1F5F9;
-    --text-secondary: #94A3B8;
-    font-family: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-    color-scheme: dark;
-  }
+    :root {
+        --bg-armor-deep: #aea99d;
+        --bg-armor-panel: #bcb7ab;
+        --bg-armor-input: #c9c4b8;
+        --border-armor: #8f8a7e;
+        --kaiju-cyan: #926761;
+        --kaiju-teal: #7d5651;
+        --text-primary: #1f1d1a;
+        --text-secondary: #524d46;
+        font-family:
+            "Inter",
+            -apple-system,
+            BlinkMacSystemFont,
+            "Segoe UI",
+            Roboto,
+            sans-serif;
+        color-scheme: light;
+    }
 
-  body {
-    background-color: #121417;
-    color: #F1F5F9;
-    margin: 0;
-    overflow-x: hidden;
-  }
+    body {
+        background-color: #aea99d;
+        color: #1f1d1a;
+        margin: 0;
+        overflow-x: hidden;
+    }
 
-  .font-mono {
-    font-family: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-  }
+    input[type="range"] {
+        accent-color: #926761;
+    }
+
+    .font-mono {
+        font-family:
+            "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Monaco,
+            Consolas, monospace;
+    }
 }
 
 /* Custom Tactical Scrollbar */
 ::-webkit-scrollbar {
-  width: 7px;
-  height: 7px;
+    width: 7px;
+    height: 7px;
 }
 
 ::-webkit-scrollbar-track {
-  background: #121417;
+    background: #aea99d;
 }
 
 ::-webkit-scrollbar-thumb {
-  background: #2A303C;
-  border-radius: 9999px;
+    background: #8f8a7e;
+    border-radius: 9999px;
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: #06BF9A;
+    background: #926761;
 }
 
 /* Kaiju Core Glow Accents */
 .kaiju-text-glow {
-  text-shadow: 0 0 14px rgba(0, 240, 181, 0.55), 0 0 4px rgba(0, 240, 181, 0.35);
+    text-shadow:
+        0 0 12px rgba(146, 103, 97, 0.35),
+        0 0 3px rgba(146, 103, 97, 0.25);
 }
 
 .kaiju-pill-active {
-  background: rgba(0, 240, 181, 0.18);
-  border-color: #00F0B5;
-  box-shadow: 0 0 16px rgba(0, 240, 181, 0.16), inset 0 1px 0 rgba(0, 240, 181, 0.25);
+    background: rgba(146, 103, 97, 0.2);
+    border-color: #926761;
+    box-shadow:
+        0 0 14px rgba(146, 103, 97, 0.16),
+        inset 0 1px 0 rgba(255, 255, 255, 0.22);
 }
 
 .kaiju-progress-glow {
-  box-shadow: 0 0 14px rgba(0, 240, 181, 0.45);
+    box-shadow: 0 0 12px rgba(146, 103, 97, 0.38);
 }

@@ -13,9 +13,12 @@ import {
   Film,
   FolderOpen,
   Globe,
+  Heart,
   Image as ImageIcon,
   Layers,
+  ListMusic,
   Loader2,
+  Minus,
   Music,
   Plus,
   RefreshCw,
@@ -25,6 +28,7 @@ import {
   Trash2,
   Tv,
   User,
+  Users,
   X,
 } from "lucide-react";
 import {
@@ -179,9 +183,10 @@ export const DownloaderTab: React.FC<DownloaderTabProps> = ({
     () => loadCookiePrefs().cookiesFile,
   );
   const [ytFeed, setYtFeed] = useState<YoutubeFeedId>("rec");
-  const [ytLimit, setYtLimit] = useState<5 | 10>(5);
+  const [ytLimit, setYtLimit] = useState<number>(5);
   const [detectedBrowsers, setDetectedBrowsers] = useState<string[]>([]);
   const [ytPicks, setYtPicks] = useState<YoutubePickItem[]>([]);
+  const [hasFetchedPicks, setHasFetchedPicks] = useState(false);
   const [isFetchingPicks, setIsFetchingPicks] = useState(false);
   const [picksError, setPicksError] = useState<string | null>(null);
 
@@ -402,6 +407,7 @@ export const DownloaderTab: React.FC<DownloaderTabProps> = ({
     }
     setIsFetchingPicks(true);
     setPicksError(null);
+    setHasFetchedPicks(false);
     try {
       const items = await fetchYoutubePicks({
         feed: ytFeed,
@@ -410,7 +416,9 @@ export const DownloaderTab: React.FC<DownloaderTabProps> = ({
         limit: ytLimit,
       });
       setYtPicks(items);
+      setHasFetchedPicks(true);
     } catch (err) {
+      setYtPicks([]);
       setPicksError(typeof err === "string" ? err : String(err));
     } finally {
       setIsFetchingPicks(false);
@@ -614,7 +622,7 @@ export const DownloaderTab: React.FC<DownloaderTabProps> = ({
     onToggle: (id: string) => void = toggleActiveFormat,
   ) => (
     <div className={wrapperClassName}>
-      <div className="mb-1.5 flex items-center gap-1.5 text-[11px] font-medium text-[#94A3B8]">
+      <div className="mb-1.5 flex items-center gap-1.5 text-[11px] font-medium text-[#524D46]">
         {icon}
         <span>{title}</span>
       </div>
@@ -628,27 +636,27 @@ export const DownloaderTab: React.FC<DownloaderTabProps> = ({
               onClick={() => onToggle(fmt.id)}
               className={`group flex cursor-pointer items-center justify-between rounded-lg border px-3 py-2.5 text-left transition-all duration-150 ${
                 selected
-                  ? "kaiju-pill-active text-[#F1F5F9]"
-                  : "border-[#2A303C] bg-[#222730] text-[#94A3B8] hover:border-[#00F0B5]/70 hover:text-[#F1F5F9]"
+                  ? "kaiju-pill-active text-[#1F1D1A]"
+                  : "border-[#8F8A7E] bg-[#C9C4B8] text-[#524D46] hover:border-[#926761]/70 hover:text-[#1F1D1A]"
               }`}
             >
               <div className="min-w-0 pr-2">
                 <div
                   className={`font-mono text-xs font-bold ${
-                    selected ? "text-[#00F0B5]" : "text-[#F1F5F9]"
+                    selected ? "text-[#6E4641]" : "text-[#1F1D1A]"
                   }`}
                 >
                   {fmt.label}
                 </div>
-                <div className="truncate text-[11px] text-[#94A3B8]">
+                <div className="truncate text-[11px] text-[#524D46]">
                   {fmt.sublabel}
                 </div>
               </div>
               <span
                 className={`flex h-4 w-4 shrink-0 items-center justify-center rounded border transition ${
                   selected
-                    ? "border-[#00F0B5] bg-[#00F0B5] text-[#121417]"
-                    : "border-[#2A303C] bg-[#1A1E24] group-hover:border-[#00F0B5]/60"
+                    ? "border-[#926761] bg-[#926761] text-[#F7F4EE]"
+                    : "border-[#8F8A7E] bg-[#BCB7AB] group-hover:border-[#926761]/60"
                 }`}
               >
                 {selected && <Check className="h-3 w-3 stroke-3" />}
@@ -663,11 +671,11 @@ export const DownloaderTab: React.FC<DownloaderTabProps> = ({
   return (
     <div className="space-y-4">
       {/* 1. URL Input Card */}
-      <section className="rounded-xl border border-[#2A303C] bg-[#1A1E24] p-4 transition-colors hover:border-[#2A303C]">
+      <section className="rounded-xl border border-[#8F8A7E] bg-[#BCB7AB] p-4 transition-colors hover:border-[#8F8A7E]">
         <div className="mb-2.5 flex items-center justify-between gap-2">
           <label
             htmlFor="media-url-input"
-            className="text-xs font-semibold uppercase tracking-wider text-[#94A3B8]"
+            className="text-xs font-semibold uppercase tracking-wider text-[#524D46]"
           >
             Target Stream URL
           </label>
@@ -675,7 +683,7 @@ export const DownloaderTab: React.FC<DownloaderTabProps> = ({
 
         <div className="flex flex-wrap items-center gap-2">
           <div className="relative min-w-0 flex-1 basis-64">
-            <Globe className="pointer-events-none absolute top-1/2 left-3.5 h-4 w-4 -translate-y-1/2 text-[#94A3B8]" />
+            <Globe className="pointer-events-none absolute top-1/2 left-3.5 h-4 w-4 -translate-y-1/2 text-[#524D46]" />
             <input
               id="media-url-input"
               type="url"
@@ -687,14 +695,14 @@ export const DownloaderTab: React.FC<DownloaderTabProps> = ({
                 }
               }}
               placeholder="https://www.youtube.com/watch?v=... or Pinterest / TikTok / IG link"
-              className="w-full rounded-lg border border-[#2A303C] bg-[#222730] py-2.5 pr-9 pl-10 text-sm text-[#F1F5F9] placeholder-[#94A3B8]/60 outline-none transition focus:border-[#00F0B5] focus:ring-2 focus:ring-[#00F0B5]/20"
+              className="w-full rounded-lg border border-[#8F8A7E] bg-[#C9C4B8] py-2.5 pr-9 pl-10 text-sm text-[#1F1D1A] placeholder-[#524D46]/60 outline-none transition focus:border-[#926761] focus:ring-2 focus:ring-[#926761]/25"
             />
             {url && (
               <button
                 type="button"
                 onClick={handleClearUrl}
                 title="Clear URL"
-                className="absolute top-1/2 right-2.5 -translate-y-1/2 cursor-pointer rounded p-1 text-[#94A3B8] transition hover:bg-[#2A303C] hover:text-[#F1F5F9]"
+                className="absolute top-1/2 right-2.5 -translate-y-1/2 cursor-pointer rounded p-1 text-[#524D46] transition hover:bg-[#8F8A7E] hover:text-[#1F1D1A]"
               >
                 <X className="h-3.5 w-3.5" />
               </button>
@@ -704,9 +712,9 @@ export const DownloaderTab: React.FC<DownloaderTabProps> = ({
           <button
             type="button"
             onClick={handlePaste}
-            className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-[#2A303C] bg-[#222730] px-3.5 py-2.5 text-xs font-semibold text-[#F1F5F9] transition hover:border-[#00F0B5] hover:text-[#00F0B5]"
+            className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-[#8F8A7E] bg-[#C9C4B8] px-3.5 py-2.5 text-xs font-semibold text-[#1F1D1A] transition hover:border-[#926761] hover:text-[#6E4641]"
           >
-            <ClipboardPaste className="h-4 w-4 text-[#00F0B5]" />
+            <ClipboardPaste className="h-4 w-4 text-[#6E4641]" />
             <span>Paste</span>
           </button>
 
@@ -714,12 +722,12 @@ export const DownloaderTab: React.FC<DownloaderTabProps> = ({
             type="button"
             onClick={() => triggerMetadataFetch(url, true)}
             disabled={isFetchingMeta || !url.trim()}
-            className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-[#2A303C] bg-[#222730] px-3.5 py-2.5 text-xs font-semibold text-[#F1F5F9] transition hover:border-[#00F0B5] hover:text-[#00F0B5] disabled:cursor-not-allowed disabled:opacity-50"
+            className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-[#8F8A7E] bg-[#C9C4B8] px-3.5 py-2.5 text-xs font-semibold text-[#1F1D1A] transition hover:border-[#926761] hover:text-[#6E4641] disabled:cursor-not-allowed disabled:opacity-50"
           >
             {isFetchingMeta ? (
-              <Loader2 className="h-4 w-4 animate-spin text-[#00F0B5]" />
+              <Loader2 className="h-4 w-4 animate-spin text-[#6E4641]" />
             ) : (
-              <Search className="h-4 w-4 text-[#00F0B5]" />
+              <Search className="h-4 w-4 text-[#6E4641]" />
             )}
             <span>{isFetchingMeta ? "Inspecting..." : "Fetch Info"}</span>
           </button>
@@ -735,15 +743,15 @@ export const DownloaderTab: React.FC<DownloaderTabProps> = ({
             aria-expanded={ytPanelOpen}
             className={`inline-flex cursor-pointer items-center gap-1.5 rounded-lg border px-3 py-2.5 text-xs font-semibold transition ${
               ytPanelOpen || ytPicks.length > 0
-                ? "border-[#00F0B5] bg-[#222730] text-[#00F0B5] shadow-[0_0_16px_rgba(0,240,181,0.12)]"
-                : "border-[#2A303C] bg-[#222730] text-[#F1F5F9] hover:border-[#00F0B5] hover:text-[#00F0B5]"
+                ? "border-[#926761] bg-[#C9C4B8] text-[#6E4641] shadow-[0_0_16px_rgba(146,103,97,0.12)]"
+                : "border-[#8F8A7E] bg-[#C9C4B8] text-[#1F1D1A] hover:border-[#926761] hover:text-[#6E4641]"
             }`}
           >
-            <Tv className="h-4 w-4 text-[#00F0B5]" />
+            <Tv className="h-4 w-4 text-[#6E4641]" />
             <span>YT Account</span>
             <ChevronDown
-              className={`h-3.5 w-3.5 text-[#94A3B8] transition-transform duration-150 ${
-                ytPanelOpen ? "rotate-180 text-[#00F0B5]" : ""
+              className={`h-3.5 w-3.5 text-[#524D46] transition-transform duration-150 ${
+                ytPanelOpen ? "rotate-180 text-[#6E4641]" : ""
               }`}
             />
           </button>
@@ -761,26 +769,26 @@ export const DownloaderTab: React.FC<DownloaderTabProps> = ({
               aria-haspopup="true"
               className={`inline-flex cursor-pointer items-center gap-1.5 rounded-lg border px-3 py-2.5 text-xs font-semibold transition ${
                 sourcesOpen
-                  ? "border-[#00F0B5] bg-[#222730] text-[#00F0B5] shadow-[0_0_16px_rgba(0,240,181,0.12)]"
-                  : "border-[#2A303C] bg-[#222730] text-[#F1F5F9] hover:border-[#00F0B5] hover:text-[#00F0B5]"
+                  ? "border-[#926761] bg-[#C9C4B8] text-[#6E4641] shadow-[0_0_16px_rgba(146,103,97,0.12)]"
+                  : "border-[#8F8A7E] bg-[#C9C4B8] text-[#1F1D1A] hover:border-[#926761] hover:text-[#6E4641]"
               }`}
             >
-              <Layers className="h-4 w-4 text-[#00F0B5]" />
+              <Layers className="h-4 w-4 text-[#6E4641]" />
               <span>Sources</span>
               <ChevronDown
-                className={`h-3.5 w-3.5 text-[#94A3B8] transition-transform duration-150 ${
-                  sourcesOpen ? "rotate-180 text-[#00F0B5]" : ""
+                className={`h-3.5 w-3.5 text-[#524D46] transition-transform duration-150 ${
+                  sourcesOpen ? "rotate-180 text-[#6E4641]" : ""
                 }`}
               />
             </button>
 
             {sourcesOpen && (
-              <div className="absolute top-full right-0 z-30 mt-2 w-72 rounded-xl border border-[#2A303C] bg-[#1A1E24] p-3 shadow-[0_14px_34px_rgba(0,0,0,0.6)]">
-                <div className="mb-2.5 flex items-center justify-between border-b border-[#2A303C] pb-2">
-                  <span className="text-[11px] font-semibold uppercase tracking-wider text-[#F1F5F9]">
+              <div className="absolute top-full right-0 z-30 mt-2 w-72 rounded-xl border border-[#8F8A7E] bg-[#BCB7AB] p-3 shadow-[0_14px_34px_rgba(0,0,0,0.6)]">
+                <div className="mb-2.5 flex items-center justify-between border-b border-[#8F8A7E] pb-2">
+                  <span className="text-[11px] font-semibold uppercase tracking-wider text-[#1F1D1A]">
                     Supported Sources
                   </span>
-                  <span className="rounded border border-[#00F0B5]/35 bg-[#00F0B5]/10 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-[#00F0B5]">
+                  <span className="rounded border border-[#926761]/35 bg-[#926761]/10 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-[#6E4641]">
                     1,000+ sites
                   </span>
                 </div>
@@ -789,24 +797,24 @@ export const DownloaderTab: React.FC<DownloaderTabProps> = ({
                   {SUPPORTED_SOURCES.map((source) => (
                     <div
                       key={source.name}
-                      className="rounded-lg border border-[#2A303C]/80 bg-[#222730]/75 px-2.5 py-1.5"
+                      className="rounded-lg border border-[#8F8A7E]/80 bg-[#C9C4B8]/75 px-2.5 py-1.5"
                     >
                       <div className="flex items-center gap-1.5">
-                        <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-[#00F0B5]" />
-                        <span className="truncate text-xs font-semibold text-[#F1F5F9]">
+                        <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-[#926761]" />
+                        <span className="truncate text-xs font-semibold text-[#1F1D1A]">
                           {source.name}
                         </span>
                       </div>
-                      <div className="mt-0.5 pl-3 text-[10px] text-[#94A3B8]">
+                      <div className="mt-0.5 pl-3 text-[10px] text-[#524D46]">
                         {source.kind}
                       </div>
                     </div>
                   ))}
                 </div>
 
-                <p className="mt-2.5 border-t border-[#2A303C] pt-2 text-[11px] leading-relaxed text-[#94A3B8]">
+                <p className="mt-2.5 border-t border-[#8F8A7E] pt-2 text-[11px] leading-relaxed text-[#524D46]">
                   Supports Pinterest video,{" "}
-                  <span className="font-mono text-[#F1F5F9]">pin.it</span> short
+                  <span className="font-mono text-[#1F1D1A]">pin.it</span> short
                   links &amp; original images, plus 1,000+ extractors via
                   yt-dlp.
                 </p>
@@ -816,51 +824,85 @@ export const DownloaderTab: React.FC<DownloaderTabProps> = ({
         </div>
 
         {ytPanelOpen && (
-          <div className="mt-3 space-y-3 rounded-lg border border-[#2A303C] bg-[#121417]/80 p-3">
+          <div className="mt-3 space-y-3 rounded-lg border border-[#8F8A7E] bg-[#AEA99D]/80 p-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex flex-wrap items-center gap-1.5">
+              <div className="flex flex-wrap items-center gap-1 rounded-lg border border-[#8F8A7E] bg-[#BCB7AB] p-1">
                 {YOUTUBE_FEEDS.map((feed) => {
                   const active = ytFeed === feed.id;
+                  const FeedIcon =
+                    feed.id === "rec"
+                      ? Sparkles
+                      : feed.id === "liked"
+                        ? Heart
+                        : feed.id === "watch_later"
+                          ? Clock
+                          : feed.id === "subs"
+                            ? Users
+                            : ListMusic;
                   return (
                     <button
                       key={feed.id}
                       type="button"
-                      onClick={() => setYtFeed(feed.id)}
-                      className={`cursor-pointer rounded-md border px-2.5 py-1 text-xs font-medium transition ${
+                      onClick={() => {
+                        setYtFeed(feed.id);
+                        setHasFetchedPicks(false);
+                        setPicksError(null);
+                      }}
+                      className={`inline-flex cursor-pointer items-center gap-1.5 rounded-md border px-2.5 py-1 text-xs font-semibold transition ${
                         active
-                          ? "border-[#00F0B5] bg-[#00F0B5]/12 text-[#00F0B5]"
-                          : "border-[#2A303C] bg-[#222730] text-[#94A3B8] hover:border-[#00F0B5]/60 hover:text-[#F1F5F9]"
+                          ? "kaiju-pill-active text-[#1F1D1A]"
+                          : "border-transparent text-[#524D46] hover:text-[#1F1D1A]"
                       }`}
                     >
-                      {feed.label}
+                      <FeedIcon
+                        className={`h-3.5 w-3.5 ${active ? "text-[#6E4641]" : ""}`}
+                      />
+                      <span>{feed.label}</span>
                     </button>
                   );
                 })}
               </div>
 
-              <div className="flex items-center gap-2">
-                <div className="inline-flex rounded-md border border-[#2A303C] bg-[#222730] p-0.5 text-[11px] font-mono">
-                  {([5, 10] as const).map((n) => (
-                    <button
-                      key={n}
-                      type="button"
-                      onClick={() => setYtLimit(n)}
-                      className={`cursor-pointer rounded px-2 py-0.5 transition ${
-                        ytLimit === n
-                          ? "bg-[#00F0B5] font-bold text-[#121417]"
-                          : "text-[#94A3B8] hover:text-[#F1F5F9]"
-                      }`}
-                    >
-                      {n}
-                    </button>
-                  ))}
+              <div className="flex flex-wrap items-center gap-2">
+                <div
+                  title="Number of videos to load (1–15)"
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-[#8F8A7E] bg-[#C9C4B8] px-2 py-1"
+                >
+                  <button
+                    type="button"
+                    onClick={() => setYtLimit((v) => Math.max(1, v - 1))}
+                    disabled={ytLimit <= 1}
+                    className="cursor-pointer rounded p-0.5 text-[#524D46] transition hover:text-[#1F1D1A] disabled:cursor-not-allowed disabled:opacity-40"
+                  >
+                    <Minus className="h-3 w-3" />
+                  </button>
+                  <input
+                    type="range"
+                    min={1}
+                    max={15}
+                    step={1}
+                    value={ytLimit}
+                    onChange={(e) => setYtLimit(Number(e.target.value))}
+                    className="h-1.5 w-20 cursor-pointer"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setYtLimit((v) => Math.min(15, v + 1))}
+                    disabled={ytLimit >= 15}
+                    className="cursor-pointer rounded p-0.5 text-[#524D46] transition hover:text-[#1F1D1A] disabled:cursor-not-allowed disabled:opacity-40"
+                  >
+                    <Plus className="h-3 w-3" />
+                  </button>
+                  <span className="min-w-6 rounded bg-[#926761] px-1.5 py-0.5 text-center font-mono text-[11px] font-bold text-[#F7F4EE]">
+                    {ytLimit}
+                  </span>
                 </div>
 
                 <button
                   type="button"
                   onClick={handleFetchYoutubePicks}
                   disabled={isFetchingPicks}
-                  className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg bg-[#00F0B5] px-3 py-1.5 text-xs font-bold text-[#121417] transition hover:bg-[#06BF9A] disabled:cursor-not-allowed disabled:opacity-50"
+                  className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg bg-[#926761] px-3 py-1.5 text-xs font-bold text-[#F7F4EE] transition hover:bg-[#7D5651] disabled:cursor-not-allowed disabled:opacity-50"
                 >
                   {isFetchingPicks ? (
                     <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -872,9 +914,9 @@ export const DownloaderTab: React.FC<DownloaderTabProps> = ({
               </div>
             </div>
 
-            <div className="flex flex-wrap items-center gap-2 border-t border-[#2A303C] pt-2.5 text-xs">
-              <div className="inline-flex items-center gap-1.5 text-[#94A3B8]">
-                <Cookie className="h-3.5 w-3.5 text-[#00F0B5]" />
+            <div className="flex flex-wrap items-center gap-2 border-t border-[#8F8A7E] pt-2.5 text-xs">
+              <div className="inline-flex items-center gap-1.5 text-[#524D46]">
+                <Cookie className="h-3.5 w-3.5 text-[#6E4641]" />
                 <span>Browser cookies:</span>
               </div>
               <select
@@ -882,7 +924,7 @@ export const DownloaderTab: React.FC<DownloaderTabProps> = ({
                 onChange={(e) =>
                   setCookieBrowser(e.target.value as CookieBrowser)
                 }
-                className="rounded-md border border-[#2A303C] bg-[#222730] px-2.5 py-1 font-mono text-xs text-[#F1F5F9] outline-none focus:border-[#00F0B5]"
+                className="rounded-md border border-[#8F8A7E] bg-[#C9C4B8] px-2.5 py-1 font-mono text-xs text-[#1F1D1A] outline-none focus:border-[#926761]"
               >
                 {COOKIE_BROWSERS.map((b) => {
                   const detectedNames = detectedBrowsers
@@ -909,9 +951,9 @@ export const DownloaderTab: React.FC<DownloaderTabProps> = ({
               <button
                 type="button"
                 onClick={handlePickCookiesFile}
-                className="inline-flex cursor-pointer items-center gap-1.5 rounded-md border border-[#2A303C] bg-[#222730] px-2.5 py-1 text-xs font-medium text-[#F1F5F9] transition hover:border-[#00F0B5] hover:text-[#00F0B5]"
+                className="inline-flex cursor-pointer items-center gap-1.5 rounded-md border border-[#8F8A7E] bg-[#C9C4B8] px-2.5 py-1 text-xs font-medium text-[#1F1D1A] transition hover:border-[#926761] hover:text-[#6E4641]"
               >
-                <FileText className="h-3.5 w-3.5 text-[#00F0B5]" />
+                <FileText className="h-3.5 w-3.5 text-[#6E4641]" />
                 <span>{cookieFileBaseName ?? "cookies.txt"}</span>
               </button>
 
@@ -920,23 +962,36 @@ export const DownloaderTab: React.FC<DownloaderTabProps> = ({
                   type="button"
                   onClick={() => setCookieFile(null)}
                   title="Clear cookies.txt"
-                  className="cursor-pointer rounded p-1 text-[#94A3B8] transition hover:bg-[#222730] hover:text-rose-300"
+                  className="cursor-pointer rounded p-1 text-[#524D46] transition hover:bg-[#C9C4B8] hover:text-rose-900"
                 >
                   <X className="h-3.5 w-3.5" />
                 </button>
               )}
 
-              <span className="text-[11px] text-[#94A3B8]">
+              <span className="text-[11px] text-[#524D46]">
                 Reads local browser session (no Google login prompt). If
                 Chrome/Edge is locked on Windows, use Firefox or cookies.txt.
               </span>
             </div>
 
             {picksError && (
-              <div className="rounded-lg border border-rose-500/40 bg-rose-500/10 px-3 py-2 text-xs text-rose-300">
+              <div className="rounded-lg border border-rose-700/40 bg-rose-500/15 px-3 py-2 text-xs text-rose-900">
                 {picksError}
               </div>
             )}
+
+            {!isFetchingPicks &&
+              !picksError &&
+              hasFetchedPicks &&
+              ytPicks.length === 0 && (
+                <div className="rounded-lg border border-[#8F8A7E] bg-[#BCB7AB] px-3 py-3 text-center text-xs text-[#524D46]">
+                  Nothing found in{" "}
+                  <strong className="text-[#1F1D1A]">
+                    {YOUTUBE_FEEDS.find((f) => f.id === ytFeed)?.label}
+                  </strong>{" "}
+                  yet, or your list is currently empty.
+                </div>
+              )}
 
             {ytPicks.length > 0 && (
               <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
@@ -945,9 +1000,9 @@ export const DownloaderTab: React.FC<DownloaderTabProps> = ({
                     key={item.id}
                     type="button"
                     onClick={() => handleSelectYtPick(item)}
-                    className="flex cursor-pointer items-center gap-2.5 rounded-lg border border-[#2A303C] bg-[#1A1E24] p-2 text-left transition hover:border-[#00F0B5] hover:bg-[#222730]"
+                    className="flex cursor-pointer items-center gap-2.5 rounded-lg border border-[#8F8A7E] bg-[#BCB7AB] p-2 text-left transition hover:border-[#926761] hover:bg-[#C9C4B8]"
                   >
-                    <div className="relative aspect-video w-24 shrink-0 overflow-hidden rounded border border-[#2A303C] bg-[#121417]">
+                    <div className="relative aspect-video w-24 shrink-0 overflow-hidden rounded border border-[#8F8A7E] bg-[#AEA99D]">
                       {item.thumbnail ? (
                         <img
                           src={item.thumbnail}
@@ -956,22 +1011,22 @@ export const DownloaderTab: React.FC<DownloaderTabProps> = ({
                           referrerPolicy="no-referrer"
                         />
                       ) : (
-                        <div className="flex h-full w-full items-center justify-center text-[#94A3B8]">
+                        <div className="flex h-full w-full items-center justify-center text-[#524D46]">
                           <Film className="h-4 w-4 opacity-50" />
                         </div>
                       )}
                       {item.durationFormatted && (
-                        <span className="absolute right-1 bottom-1 rounded bg-[#121417]/90 px-1 py-0.5 font-mono text-[10px] font-semibold text-[#00F0B5]">
+                        <span className="absolute right-1 bottom-1 rounded bg-[#1F1D1A]/85 px-1 py-0.5 font-mono text-[10px] font-semibold text-[#F7F4EE]">
                           {item.durationFormatted}
                         </span>
                       )}
                     </div>
                     <div className="min-w-0 flex-1">
-                      <div className="line-clamp-2 text-xs font-semibold leading-snug text-[#F1F5F9]">
+                      <div className="line-clamp-2 text-xs font-semibold leading-snug text-[#1F1D1A]">
                         {item.title}
                       </div>
                       {item.channel && (
-                        <div className="mt-1 truncate text-[11px] text-[#94A3B8]">
+                        <div className="mt-1 truncate text-[11px] text-[#524D46]">
                           {item.channel}
                         </div>
                       )}
@@ -984,7 +1039,7 @@ export const DownloaderTab: React.FC<DownloaderTabProps> = ({
         )}
 
         {metaError && (
-          <div className="mt-3 rounded-lg border border-rose-500/40 bg-rose-500/10 px-3 py-2 text-xs text-rose-300">
+          <div className="mt-3 rounded-lg border border-rose-700/40 bg-rose-500/15 px-3 py-2 text-xs text-rose-900">
             {metaError}
           </div>
         )}
@@ -992,20 +1047,20 @@ export const DownloaderTab: React.FC<DownloaderTabProps> = ({
 
       {/* 2. Metadata Preview & Resolution Selector */}
       {(metadata || isFetchingMeta) && (
-        <section className="rounded-xl border border-[#2A303C] bg-[#1A1E24] p-4">
+        <section className="rounded-xl border border-[#8F8A7E] bg-[#BCB7AB] p-4">
           {isFetchingMeta && !metadata ? (
             <div className="flex items-center gap-4 py-3">
-              <div className="h-24 w-44 animate-pulse rounded-lg bg-[#222730]" />
+              <div className="h-24 w-44 animate-pulse rounded-lg bg-[#C9C4B8]" />
               <div className="flex-1 space-y-2.5">
-                <div className="h-4 w-3/4 animate-pulse rounded bg-[#222730]" />
-                <div className="h-3 w-1/3 animate-pulse rounded bg-[#222730]" />
-                <div className="h-7 w-48 animate-pulse rounded bg-[#222730]" />
+                <div className="h-4 w-3/4 animate-pulse rounded bg-[#C9C4B8]" />
+                <div className="h-3 w-1/3 animate-pulse rounded bg-[#C9C4B8]" />
+                <div className="h-7 w-48 animate-pulse rounded bg-[#C9C4B8]" />
               </div>
             </div>
           ) : metadata ? (
             <div className="flex flex-col gap-4 sm:flex-row sm:items-center">
               {/* Thumbnail */}
-              <div className="relative aspect-video w-full shrink-0 overflow-hidden rounded-lg border border-[#2A303C] bg-[#121417] sm:w-52">
+              <div className="relative aspect-video w-full shrink-0 overflow-hidden rounded-lg border border-[#8F8A7E] bg-[#AEA99D] sm:w-52">
                 {metadata.thumbnail ? (
                   <img
                     src={metadata.thumbnail}
@@ -1014,11 +1069,11 @@ export const DownloaderTab: React.FC<DownloaderTabProps> = ({
                     referrerPolicy="no-referrer"
                   />
                 ) : (
-                  <div className="flex h-full w-full items-center justify-center text-[#94A3B8]">
+                  <div className="flex h-full w-full items-center justify-center text-[#524D46]">
                     <Film className="h-8 w-8 opacity-50" />
                   </div>
                 )}
-                <span className="absolute right-2 bottom-2 inline-flex items-center gap-1 rounded bg-[#121417]/90 px-1.5 py-0.5 font-mono text-[11px] font-semibold text-[#00F0B5] backdrop-blur">
+                <span className="absolute right-2 bottom-2 inline-flex items-center gap-1 rounded bg-[#1F1D1A]/85 px-1.5 py-0.5 font-mono text-[11px] font-semibold text-[#F7F4EE] backdrop-blur">
                   {isImagePin ? (
                     <ImageIcon className="h-3 w-3" />
                   ) : (
@@ -1027,7 +1082,7 @@ export const DownloaderTab: React.FC<DownloaderTabProps> = ({
                   {metadata.durationFormatted}
                 </span>
                 {metadata.extractor && (
-                  <span className="absolute top-2 left-2 rounded border border-[#00F0B5]/40 bg-[#121417]/85 px-1.5 py-0.5 font-mono text-[10px] font-bold uppercase tracking-wider text-[#00F0B5]">
+                  <span className="absolute top-2 left-2 rounded border border-[#926761]/40 bg-[#1F1D1A]/85 px-1.5 py-0.5 font-mono text-[10px] font-bold uppercase tracking-wider text-[#F7F4EE]">
                     {metadata.extractor}
                   </span>
                 )}
@@ -1035,13 +1090,13 @@ export const DownloaderTab: React.FC<DownloaderTabProps> = ({
 
               {/* Info & Resolution */}
               <div className="min-w-0 flex-1 space-y-2.5">
-                <h2 className="line-clamp-2 text-base font-bold leading-snug text-[#F1F5F9]">
+                <h2 className="line-clamp-2 text-base font-bold leading-snug text-[#1F1D1A]">
                   {metadata.title}
                 </h2>
-                <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-[#94A3B8]">
+                <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-[#524D46]">
                   {metadata.uploader && (
-                    <span className="inline-flex items-center gap-1.5 font-medium text-[#F1F5F9]/90">
-                      <User className="h-3.5 w-3.5 text-[#00F0B5]" />
+                    <span className="inline-flex items-center gap-1.5 font-medium text-[#1F1D1A]/90">
+                      <User className="h-3.5 w-3.5 text-[#6E4641]" />
                       {metadata.uploader}
                     </span>
                   )}
@@ -1054,8 +1109,8 @@ export const DownloaderTab: React.FC<DownloaderTabProps> = ({
                     <span
                       className={`inline-flex items-center gap-1 rounded border px-1.5 py-0.5 font-mono text-[10px] font-semibold ${
                         metadata.isLosslessAudio
-                          ? "border-[#00F0B5]/40 bg-[#00F0B5]/12 text-[#00F0B5]"
-                          : "border-[#2A303C] bg-[#222730] text-[#94A3B8]"
+                          ? "border-[#926761]/40 bg-[#926761]/12 text-[#6E4641]"
+                          : "border-[#8F8A7E] bg-[#C9C4B8] text-[#524D46]"
                       }`}
                     >
                       <Music className="h-3 w-3" />
@@ -1066,7 +1121,7 @@ export const DownloaderTab: React.FC<DownloaderTabProps> = ({
                     href={metadata.url}
                     target="_blank"
                     rel="noreferrer"
-                    className="inline-flex items-center gap-1 text-[#00F0B5] hover:underline"
+                    className="inline-flex items-center gap-1 text-[#6E4641] hover:underline"
                   >
                     <span>Source</span>
                     <ExternalLink className="h-3 w-3" />
@@ -1076,15 +1131,15 @@ export const DownloaderTab: React.FC<DownloaderTabProps> = ({
                 {/* Video Resolution Pills */}
                 <div className="pt-1">
                   <div className="mb-1.5 flex flex-wrap items-center gap-2">
-                    <span className="text-[11px] font-semibold uppercase tracking-wider text-[#94A3B8]">
+                    <span className="text-[11px] font-semibold uppercase tracking-wider text-[#524D46]">
                       {isImagePin ? "Image Quality" : "Max Video Resolution"}
                     </span>
                     {isImagePin ? (
-                      <span className="font-mono text-[10px] text-[#00F0B5]">
+                      <span className="font-mono text-[10px] text-[#6E4641]">
                         (Image pin — pick output formats below)
                       </span>
                     ) : !hasVideoFormatSelected ? (
-                      <span className="font-mono text-[10px] text-[#94A3B8]">
+                      <span className="font-mono text-[10px] text-[#524D46]">
                         (Audio-only selected — uses best audio stream)
                       </span>
                     ) : null}
@@ -1099,13 +1154,13 @@ export const DownloaderTab: React.FC<DownloaderTabProps> = ({
                           onClick={() => setSelectedResolution(res.id)}
                           className={`cursor-pointer rounded-md border px-2.5 py-1 font-mono text-xs font-medium transition ${
                             active
-                              ? "kaiju-pill-active text-[#F1F5F9]"
-                              : "border-[#2A303C] bg-[#222730] text-[#94A3B8] hover:border-[#00F0B5]/60 hover:text-[#F1F5F9]"
+                              ? "kaiju-pill-active text-[#1F1D1A]"
+                              : "border-[#8F8A7E] bg-[#C9C4B8] text-[#524D46] hover:border-[#926761]/60 hover:text-[#1F1D1A]"
                           }`}
                         >
                           {res.label}
                           {res.fps && res.fps > 30 ? (
-                            <span className="ml-1 text-[10px] text-[#00F0B5]">
+                            <span className="ml-1 text-[10px] text-[#6E4641]">
                               {Math.round(res.fps)}fps
                             </span>
                           ) : null}
@@ -1121,16 +1176,16 @@ export const DownloaderTab: React.FC<DownloaderTabProps> = ({
       )}
 
       {/* 3. Multi-Format Selection Matrix */}
-      <section className="rounded-xl border border-[#2A303C] bg-[#1A1E24] p-4">
+      <section className="rounded-xl border border-[#8F8A7E] bg-[#BCB7AB] p-4">
         <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2">
-            <Sparkles className="h-4 w-4 text-[#00F0B5]" />
-            <h3 className="text-xs font-semibold uppercase tracking-wider text-[#F1F5F9]">
+            <Sparkles className="h-4 w-4 text-[#6E4641]" />
+            <h3 className="text-xs font-semibold uppercase tracking-wider text-[#1F1D1A]">
               {isImagePin
                 ? "Image Output Selection"
                 : "Multi-Format Output Selection"}
             </h3>
-            <span className="rounded-full border border-[#00F0B5]/40 bg-[#00F0B5]/12 px-2 py-0.5 font-mono text-[11px] font-semibold text-[#00F0B5]">
+            <span className="rounded-full border border-[#926761]/40 bg-[#926761]/12 px-2 py-0.5 font-mono text-[11px] font-semibold text-[#6E4641]">
               {orderedActiveFormats.length} active
             </span>
           </div>
@@ -1141,14 +1196,14 @@ export const DownloaderTab: React.FC<DownloaderTabProps> = ({
               ref={tplMenuRef}
               className="relative mr-1 flex items-center gap-1.5"
             >
-              <span className="text-[11px] font-medium text-[#94A3B8]">
+              <span className="text-[11px] font-medium text-[#524D46]">
                 Templates:
               </span>
               <div
-                className={`inline-flex items-stretch rounded-lg border bg-[#222730] transition ${
+                className={`inline-flex items-stretch rounded-lg border bg-[#C9C4B8] transition ${
                   tplOpen
-                    ? "border-[#00F0B5] shadow-[0_0_12px_rgba(0,240,181,0.12)]"
-                    : "border-[#2A303C] hover:border-[#00F0B5]/70"
+                    ? "border-[#926761] shadow-[0_0_12px_rgba(146,103,97,0.12)]"
+                    : "border-[#8F8A7E] hover:border-[#926761]/70"
                 }`}
               >
                 <button
@@ -1166,24 +1221,24 @@ export const DownloaderTab: React.FC<DownloaderTabProps> = ({
                   aria-haspopup="listbox"
                   className={`inline-flex cursor-pointer items-center gap-1.5 rounded-l-lg px-2.5 py-1 font-mono text-xs font-medium transition ${
                     tplOpen || activeMatchedTemplate
-                      ? "text-[#00F0B5]"
-                      : "text-[#F1F5F9] hover:text-[#00F0B5]"
+                      ? "text-[#6E4641]"
+                      : "text-[#1F1D1A] hover:text-[#6E4641]"
                   }`}
                 >
-                  <Bookmark className="h-3.5 w-3.5 shrink-0 text-[#00F0B5]" />
+                  <Bookmark className="h-3.5 w-3.5 shrink-0 text-[#6E4641]" />
                   <span className="max-w-36 truncate">
                     {activeMatchedTemplate
                       ? activeMatchedTemplate.name
                       : `Presets (${activeTemplates.length})`}
                   </span>
                   <ChevronDown
-                    className={`h-3.5 w-3.5 text-[#94A3B8] transition-transform duration-150 ${
-                      tplOpen ? "rotate-180 text-[#00F0B5]" : ""
+                    className={`h-3.5 w-3.5 text-[#524D46] transition-transform duration-150 ${
+                      tplOpen ? "rotate-180 text-[#6E4641]" : ""
                     }`}
                   />
                 </button>
 
-                <span className="my-1 w-px bg-[#2A303C]" />
+                <span className="my-1 w-px bg-[#8F8A7E]" />
 
                 <button
                   type="button"
@@ -1196,9 +1251,9 @@ export const DownloaderTab: React.FC<DownloaderTabProps> = ({
                   }}
                   disabled={orderedActiveFormats.length === 0}
                   title="Save current format selection as a template"
-                  className="inline-flex cursor-pointer items-center gap-1 rounded-r-lg px-2.5 py-1 text-[11px] font-medium text-[#F1F5F9] transition hover:text-[#00F0B5] disabled:cursor-not-allowed disabled:opacity-40"
+                  className="inline-flex cursor-pointer items-center gap-1 rounded-r-lg px-2.5 py-1 text-[11px] font-medium text-[#1F1D1A] transition hover:text-[#6E4641] disabled:cursor-not-allowed disabled:opacity-40"
                 >
-                  <Plus className="h-3 w-3 text-[#00F0B5]" />
+                  <Plus className="h-3 w-3 text-[#6E4641]" />
                   <span>Save current</span>
                 </button>
               </div>
@@ -1209,25 +1264,25 @@ export const DownloaderTab: React.FC<DownloaderTabProps> = ({
                   aria-label={
                     isImagePin ? "Image templates" : "Download templates"
                   }
-                  className="absolute top-full right-0 z-30 mt-1.5 w-72 overflow-hidden rounded-xl border border-[#2A303C] bg-[#1A1E24] p-1.5 shadow-[0_14px_34px_rgba(0,0,0,0.6)]"
+                  className="absolute top-full right-0 z-30 mt-1.5 w-72 overflow-hidden rounded-xl border border-[#8F8A7E] bg-[#BCB7AB] p-1.5 shadow-[0_14px_34px_rgba(0,0,0,0.6)]"
                 >
                   <div className="mb-1 flex items-center justify-between px-2 py-1">
-                    <span className="text-[10px] font-semibold uppercase tracking-wider text-[#94A3B8]">
+                    <span className="text-[10px] font-semibold uppercase tracking-wider text-[#524D46]">
                       {isImagePin ? "Image Templates" : "Download Templates"}
                     </span>
                     <button
                       type="button"
                       onClick={handleRestoreDefaultTemplates}
-                      className="cursor-pointer text-[10px] font-medium text-[#94A3B8] transition hover:text-[#00F0B5]"
+                      className="cursor-pointer text-[10px] font-medium text-[#524D46] transition hover:text-[#6E4641]"
                     >
                       Restore defaults
                     </button>
                   </div>
 
                   {activeTemplates.length === 0 ? (
-                    <div className="px-2 py-2.5 text-[11px] text-[#94A3B8]">
+                    <div className="px-2 py-2.5 text-[11px] text-[#524D46]">
                       No saved templates yet — click{" "}
-                      <span className="text-[#F1F5F9]">+ Save current</span> to
+                      <span className="text-[#1F1D1A]">+ Save current</span> to
                       add one.
                     </div>
                   ) : (
@@ -1239,8 +1294,8 @@ export const DownloaderTab: React.FC<DownloaderTabProps> = ({
                             key={tpl.id}
                             className={`flex items-center justify-between gap-1 rounded-lg px-2 py-1.5 transition ${
                               active
-                                ? "bg-[#00F0B5]/12 text-[#00F0B5]"
-                                : "text-[#F1F5F9]/90 hover:bg-[#222730]"
+                                ? "bg-[#926761]/12 text-[#6E4641]"
+                                : "text-[#1F1D1A]/90 hover:bg-[#C9C4B8]"
                             }`}
                           >
                             <button
@@ -1261,17 +1316,17 @@ export const DownloaderTab: React.FC<DownloaderTabProps> = ({
                                   {tpl.kind === "media" &&
                                     tpl.resolution &&
                                     tpl.resolution !== "best" && (
-                                      <span className="shrink-0 rounded bg-[#121417]/90 px-1 py-0.5 text-[10px] leading-none text-[#94A3B8]">
+                                      <span className="shrink-0 rounded bg-[#AEA99D]/90 px-1 py-0.5 text-[10px] leading-none text-[#524D46]">
                                         {tpl.resolution}p
                                       </span>
                                     )}
                                 </div>
-                                <div className="truncate text-[10px] text-[#94A3B8]">
+                                <div className="truncate text-[10px] text-[#524D46]">
                                   {joinFormatLabels(tpl.formats)}
                                 </div>
                               </div>
                               {active && (
-                                <Check className="h-3.5 w-3.5 shrink-0 text-[#00F0B5]" />
+                                <Check className="h-3.5 w-3.5 shrink-0 text-[#6E4641]" />
                               )}
                             </button>
                             <button
@@ -1281,7 +1336,7 @@ export const DownloaderTab: React.FC<DownloaderTabProps> = ({
                                 handleDeleteTemplate(tpl.id);
                               }}
                               title="Remove template"
-                              className="cursor-pointer rounded p-1 text-[#94A3B8] transition hover:bg-[#121417]/70 hover:text-rose-300"
+                              className="cursor-pointer rounded p-1 text-[#524D46] transition hover:bg-[#AEA99D]/70 hover:text-rose-900"
                             >
                               <X className="h-3 w-3" />
                             </button>
@@ -1292,7 +1347,7 @@ export const DownloaderTab: React.FC<DownloaderTabProps> = ({
                   )}
 
                   {isAddingTemplate ? (
-                    <div className="mt-1.5 space-y-1.5 border-t border-[#2A303C] p-1.5 pt-2">
+                    <div className="mt-1.5 space-y-1.5 border-t border-[#8F8A7E] p-1.5 pt-2">
                       <input
                         type="text"
                         value={newTemplateName}
@@ -1308,13 +1363,13 @@ export const DownloaderTab: React.FC<DownloaderTabProps> = ({
                         placeholder={buildSuggestedTemplateName()}
                         autoFocus
                         maxLength={36}
-                        className="w-full rounded-md border border-[#2A303C] bg-[#222730] px-2.5 py-1 text-xs text-[#F1F5F9] placeholder-[#94A3B8]/60 outline-none focus:border-[#00F0B5]"
+                        className="w-full rounded-md border border-[#8F8A7E] bg-[#C9C4B8] px-2.5 py-1 text-xs text-[#1F1D1A] placeholder-[#524D46]/60 outline-none focus:border-[#926761]"
                       />
                       <div className="flex items-center justify-end gap-1.5">
                         <button
                           type="button"
                           onClick={() => setIsAddingTemplate(false)}
-                          className="cursor-pointer rounded-md border border-[#2A303C] bg-[#222730] px-2.5 py-1 text-[11px] text-[#94A3B8] transition hover:text-[#F1F5F9]"
+                          className="cursor-pointer rounded-md border border-[#8F8A7E] bg-[#C9C4B8] px-2.5 py-1 text-[11px] text-[#524D46] transition hover:text-[#1F1D1A]"
                         >
                           Cancel
                         </button>
@@ -1322,7 +1377,7 @@ export const DownloaderTab: React.FC<DownloaderTabProps> = ({
                           type="button"
                           onClick={handleSaveTemplate}
                           disabled={orderedActiveFormats.length === 0}
-                          className="cursor-pointer rounded-md bg-[#00F0B5] px-2.5 py-1 text-[11px] font-bold text-[#121417] transition hover:bg-[#06BF9A] disabled:cursor-not-allowed disabled:opacity-40"
+                          className="cursor-pointer rounded-md bg-[#926761] px-2.5 py-1 text-[11px] font-bold text-[#F7F4EE] transition hover:bg-[#7D5651] disabled:cursor-not-allowed disabled:opacity-40"
                         >
                           Save
                         </button>
@@ -1330,14 +1385,14 @@ export const DownloaderTab: React.FC<DownloaderTabProps> = ({
                     </div>
                   ) : (
                     orderedActiveFormats.length > 0 && (
-                      <div className="mt-1 border-t border-[#2A303C] pt-1">
+                      <div className="mt-1 border-t border-[#8F8A7E] pt-1">
                         <button
                           type="button"
                           onClick={() => {
                             setNewTemplateName("");
                             setIsAddingTemplate(true);
                           }}
-                          className="flex w-full cursor-pointer items-center gap-1.5 rounded-lg px-2 py-1.5 text-[11px] font-medium text-[#00F0B5] transition hover:bg-[#222730]"
+                          className="flex w-full cursor-pointer items-center gap-1.5 rounded-lg px-2 py-1.5 text-[11px] font-medium text-[#6E4641] transition hover:bg-[#C9C4B8]"
                         >
                           <Plus className="h-3.5 w-3.5" />
                           <span>
@@ -1357,7 +1412,7 @@ export const DownloaderTab: React.FC<DownloaderTabProps> = ({
                 ref={resMenuRef}
                 className="relative mr-1 flex items-center gap-1.5"
               >
-                <span className="text-[11px] font-medium text-[#94A3B8]">
+                <span className="text-[11px] font-medium text-[#524D46]">
                   Res:
                 </span>
                 <button
@@ -1370,16 +1425,16 @@ export const DownloaderTab: React.FC<DownloaderTabProps> = ({
                   }}
                   aria-expanded={resOpen}
                   aria-haspopup="listbox"
-                  className={`inline-flex cursor-pointer items-center gap-2 rounded-lg border bg-[#222730] px-2.5 py-1 font-mono text-xs font-medium transition ${
+                  className={`inline-flex cursor-pointer items-center gap-2 rounded-lg border bg-[#C9C4B8] px-2.5 py-1 font-mono text-xs font-medium transition ${
                     resOpen
-                      ? "border-[#00F0B5] text-[#00F0B5] shadow-[0_0_12px_rgba(0,240,181,0.12)]"
-                      : "border-[#2A303C] text-[#F1F5F9] hover:border-[#00F0B5]/70"
+                      ? "border-[#926761] text-[#6E4641] shadow-[0_0_12px_rgba(146,103,97,0.12)]"
+                      : "border-[#8F8A7E] text-[#1F1D1A] hover:border-[#926761]/70"
                   }`}
                 >
                   <span>{selectedResolutionOption.label}</span>
                   <ChevronDown
-                    className={`h-3.5 w-3.5 text-[#94A3B8] transition-transform duration-150 ${
-                      resOpen ? "rotate-180 text-[#00F0B5]" : ""
+                    className={`h-3.5 w-3.5 text-[#524D46] transition-transform duration-150 ${
+                      resOpen ? "rotate-180 text-[#6E4641]" : ""
                     }`}
                   />
                 </button>
@@ -1388,7 +1443,7 @@ export const DownloaderTab: React.FC<DownloaderTabProps> = ({
                   <div
                     role="listbox"
                     aria-label="Default download resolution"
-                    className="absolute top-full right-0 z-30 mt-1.5 min-w-44 overflow-hidden rounded-xl border border-[#2A303C] bg-[#1A1E24] p-1 shadow-[0_14px_34px_rgba(0,0,0,0.6)]"
+                    className="absolute top-full right-0 z-30 mt-1.5 min-w-44 overflow-hidden rounded-xl border border-[#8F8A7E] bg-[#BCB7AB] p-1 shadow-[0_14px_34px_rgba(0,0,0,0.6)]"
                   >
                     {DEFAULT_RESOLUTIONS.map((r) => {
                       const active = r.id === selectedResolution;
@@ -1404,13 +1459,13 @@ export const DownloaderTab: React.FC<DownloaderTabProps> = ({
                           }}
                           className={`flex w-full cursor-pointer items-center justify-between gap-3 rounded-lg px-2.5 py-1.5 text-left font-mono text-xs transition ${
                             active
-                              ? "bg-[#00F0B5]/12 font-semibold text-[#00F0B5]"
-                              : "text-[#F1F5F9]/90 hover:bg-[#222730] hover:text-[#00F0B5]"
+                              ? "bg-[#926761]/12 font-semibold text-[#6E4641]"
+                              : "text-[#1F1D1A]/90 hover:bg-[#C9C4B8] hover:text-[#6E4641]"
                           }`}
                         >
                           <span>{r.label}</span>
                           {active && (
-                            <Check className="h-3.5 w-3.5 shrink-0 text-[#00F0B5]" />
+                            <Check className="h-3.5 w-3.5 shrink-0 text-[#6E4641]" />
                           )}
                         </button>
                       );
@@ -1423,7 +1478,7 @@ export const DownloaderTab: React.FC<DownloaderTabProps> = ({
               <button
                 type="button"
                 onClick={() => setActiveFormats([orderedActiveFormats[0]])}
-                className="cursor-pointer rounded-md border border-[#2A303C] bg-[#222730] px-2.5 py-1 text-[11px] font-medium text-[#94A3B8] transition hover:border-[#00F0B5] hover:text-[#F1F5F9]"
+                className="cursor-pointer rounded-md border border-[#8F8A7E] bg-[#C9C4B8] px-2.5 py-1 text-[11px] font-medium text-[#524D46] transition hover:border-[#926761] hover:text-[#1F1D1A]"
               >
                 Reset to 1
               </button>
@@ -1434,7 +1489,7 @@ export const DownloaderTab: React.FC<DownloaderTabProps> = ({
         {isImagePin ? (
           renderFormatGroup(
             "Image Formats",
-            <ImageIcon className="h-3.5 w-3.5 text-[#00F0B5]" />,
+            <ImageIcon className="h-3.5 w-3.5 text-[#6E4641]" />,
             IMAGE_DOWNLOAD_FORMATS,
             "grid grid-cols-[repeat(auto-fit,minmax(160px,1fr))] gap-2",
             undefined,
@@ -1446,7 +1501,7 @@ export const DownloaderTab: React.FC<DownloaderTabProps> = ({
             {/* Video Format Chips */}
             {renderFormatGroup(
               "Video Containers",
-              <Film className="h-3.5 w-3.5 text-[#00F0B5]" />,
+              <Film className="h-3.5 w-3.5 text-[#6E4641]" />,
               videoFormats,
               "grid grid-cols-[repeat(auto-fit,minmax(190px,1fr))] gap-2",
               "mb-3",
@@ -1457,7 +1512,7 @@ export const DownloaderTab: React.FC<DownloaderTabProps> = ({
             {/* Audio Extraction Chips */}
             {renderFormatGroup(
               "Audio Extractions",
-              <Music className="h-3.5 w-3.5 text-[#00F0B5]" />,
+              <Music className="h-3.5 w-3.5 text-[#6E4641]" />,
               audioFormats,
               "grid grid-cols-[repeat(auto-fit,minmax(180px,1fr))] gap-2",
               undefined,
@@ -1468,24 +1523,24 @@ export const DownloaderTab: React.FC<DownloaderTabProps> = ({
         )}
 
         {/* Action & Live Telemetry Bar */}
-        <div className="mt-4 flex flex-wrap items-center justify-between gap-3 border-t border-[#2A303C] pt-4">
-          <div className="min-w-0 flex-1 text-xs text-[#94A3B8]">
+        <div className="mt-4 flex flex-wrap items-center justify-between gap-3 border-t border-[#8F8A7E] pt-4">
+          <div className="min-w-0 flex-1 text-xs text-[#524D46]">
             {orderedActiveFormats.length === 0 ? (
-              <span className="text-amber-300">
+              <span className="text-amber-900">
                 Select at least one output format above.
               </span>
             ) : (
               <div className="space-y-1">
                 <span>
                   Queued formats:{" "}
-                  <span className="font-mono font-semibold text-[#00F0B5]">
+                  <span className="font-mono font-semibold text-[#6E4641]">
                     {joinFormatLabels(orderedActiveFormats)}
                   </span>
                 </span>
                 {!isImagePin &&
                   selectedFormats.includes("flac") &&
                   metadata && (
-                    <p className="font-mono text-[11px] text-[#94A3B8]">
+                    <p className="font-mono text-[11px] text-[#524D46]">
                       {metadata.isLosslessAudio
                         ? `Native lossless audio (${metadata.audioSummary})`
                         : `FLAC: checks open lossless archives first, falls back to ${metadata.audioSummary ?? "source stream"}`}
@@ -1500,7 +1555,7 @@ export const DownloaderTab: React.FC<DownloaderTabProps> = ({
               <button
                 type="button"
                 onClick={handleCancelDownload}
-                className="inline-flex cursor-pointer items-center gap-2 rounded-lg border border-rose-500/60 bg-rose-500/15 px-4 py-2.5 text-xs font-bold text-rose-300 transition hover:bg-rose-500/25"
+                className="inline-flex cursor-pointer items-center gap-2 rounded-lg border border-rose-700/50 bg-rose-500/20 px-4 py-2.5 text-xs font-bold text-rose-900 transition hover:bg-rose-500/25"
               >
                 <Square className="h-3.5 w-3.5 fill-current" />
                 <span>Cancel Active Job</span>
@@ -1510,7 +1565,7 @@ export const DownloaderTab: React.FC<DownloaderTabProps> = ({
                 type="button"
                 onClick={handleStartDownload}
                 disabled={!url.trim() || orderedActiveFormats.length === 0}
-                className="inline-flex cursor-pointer items-center gap-2 rounded-lg bg-[#00F0B5] px-5 py-2.5 text-xs font-extrabold uppercase tracking-wider text-[#121417] shadow-[0_0_20px_rgba(0,240,181,0.3)] transition hover:bg-[#06BF9A] disabled:cursor-not-allowed disabled:opacity-40 disabled:shadow-none"
+                className="inline-flex cursor-pointer items-center gap-2 rounded-lg bg-[#926761] px-5 py-2.5 text-xs font-extrabold uppercase tracking-wider text-[#F7F4EE] shadow-[0_0_20px_rgba(146,103,97,0.3)] transition hover:bg-[#7D5651] disabled:cursor-not-allowed disabled:opacity-40 disabled:shadow-none"
               >
                 <Download className="h-4 w-4 stroke-[2.5]" />
                 <span>
@@ -1526,7 +1581,7 @@ export const DownloaderTab: React.FC<DownloaderTabProps> = ({
         </div>
 
         {downloadError && (
-          <div className="mt-3 rounded-lg border border-rose-500/40 bg-rose-500/10 px-3 py-2 text-xs text-rose-300">
+          <div className="mt-3 rounded-lg border border-rose-700/40 bg-rose-500/15 px-3 py-2 text-xs text-rose-900">
             {downloadError}
           </div>
         )}
@@ -1538,19 +1593,19 @@ export const DownloaderTab: React.FC<DownloaderTabProps> = ({
           (progress.status === "completed" ||
             progress.status === "cancelled"))) &&
         progress && (
-          <section className="rounded-xl border border-[#00F0B5]/40 bg-[#1A1E24] p-4 shadow-[0_0_24px_rgba(0,240,181,0.07)]">
+          <section className="rounded-xl border border-[#926761]/40 bg-[#BCB7AB] p-4 shadow-[0_0_24px_rgba(146,103,97,0.07)]">
             <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2">
                 {isDownloading ? (
-                  <Loader2 className="h-4 w-4 animate-spin text-[#00F0B5]" />
+                  <Loader2 className="h-4 w-4 animate-spin text-[#6E4641]" />
                 ) : (
-                  <Check className="h-4 w-4 text-[#00F0B5]" />
+                  <Check className="h-4 w-4 text-[#6E4641]" />
                 )}
-                <span className="text-xs font-bold text-[#F1F5F9]">
+                <span className="text-xs font-bold text-[#1F1D1A]">
                   {progress.message}
                 </span>
                 {isDownloading && (
-                  <span className="rounded border border-[#00F0B5]/40 bg-[#00F0B5]/12 px-2 py-0.5 font-mono text-[11px] font-semibold text-[#00F0B5]">
+                  <span className="rounded border border-[#926761]/40 bg-[#926761]/12 px-2 py-0.5 font-mono text-[11px] font-semibold text-[#6E4641]">
                     {progress.formatIndex}/{progress.totalFormats} ·{" "}
                     {progress.formatLabel}
                   </span>
@@ -1559,30 +1614,30 @@ export const DownloaderTab: React.FC<DownloaderTabProps> = ({
 
               <div className="flex flex-wrap items-center gap-x-4 gap-y-1 font-mono text-xs">
                 {progress.downloadedBytes !== null && (
-                  <span className="text-[#94A3B8]">
+                  <span className="text-[#524D46]">
                     {formatBytes(progress.downloadedBytes)}
                     {progress.totalBytes
                       ? ` / ${formatBytes(progress.totalBytes)}`
                       : ""}
                   </span>
                 )}
-                <span className="text-[#94A3B8]">
+                <span className="text-[#524D46]">
                   SPD:{" "}
-                  <strong className="text-[#F1F5F9]">{progress.speed}</strong>
+                  <strong className="text-[#1F1D1A]">{progress.speed}</strong>
                 </span>
-                <span className="text-[#94A3B8]">
+                <span className="text-[#524D46]">
                   ETA:{" "}
-                  <strong className="text-[#F1F5F9]">{progress.eta}</strong>
+                  <strong className="text-[#1F1D1A]">{progress.eta}</strong>
                 </span>
-                <span className="text-sm font-bold text-[#00F0B5]">
+                <span className="text-sm font-bold text-[#6E4641]">
                   {progress.overallPercent.toFixed(1)}%
                 </span>
               </div>
             </div>
 
-            <div className="h-2.5 w-full overflow-hidden rounded-full border border-[#2A303C] bg-[#121417]">
+            <div className="h-2.5 w-full overflow-hidden rounded-full border border-[#8F8A7E] bg-[#AEA99D]">
               <div
-                className="kaiju-progress-glow h-full rounded-full bg-linear-to-r from-[#06BF9A] to-[#00F0B5] transition-all duration-200"
+                className="kaiju-progress-glow h-full rounded-full bg-linear-to-r from-[#7D5651] to-[#926761] transition-all duration-200"
                 style={{
                   width: `${Math.min(100, Math.max(0, progress.overallPercent))}%`,
                 }}
@@ -1593,16 +1648,16 @@ export const DownloaderTab: React.FC<DownloaderTabProps> = ({
 
       {/* 5. Completed Downloads Queue */}
       {completedFiles.length > 0 && (
-        <section className="rounded-xl border border-[#2A303C] bg-[#1A1E24] p-4">
+        <section className="rounded-xl border border-[#8F8A7E] bg-[#BCB7AB] p-4">
           <div className="mb-3 flex items-center justify-between">
-            <h3 className="text-xs font-semibold uppercase tracking-wider text-[#94A3B8]">
+            <h3 className="text-xs font-semibold uppercase tracking-wider text-[#524D46]">
               Session Output Log ({completedFiles.length})
             </h3>
             <div className="flex items-center gap-2">
               <button
                 type="button"
                 onClick={() => openFolder(outputDir)}
-                className="inline-flex cursor-pointer items-center gap-1.5 rounded-md border border-[#2A303C] bg-[#222730] px-2.5 py-1 text-xs font-medium text-[#00F0B5] transition hover:border-[#00F0B5]"
+                className="inline-flex cursor-pointer items-center gap-1.5 rounded-md border border-[#8F8A7E] bg-[#C9C4B8] px-2.5 py-1 text-xs font-medium text-[#6E4641] transition hover:border-[#926761]"
               >
                 <FolderOpen className="h-3.5 w-3.5" />
                 <span>Open Folder</span>
@@ -1610,7 +1665,7 @@ export const DownloaderTab: React.FC<DownloaderTabProps> = ({
               <button
                 type="button"
                 onClick={() => setCompletedFiles([])}
-                className="inline-flex cursor-pointer items-center gap-1 rounded-md border border-[#2A303C] bg-[#222730] px-2.5 py-1 text-xs text-[#94A3B8] transition hover:border-rose-500/50 hover:text-rose-300"
+                className="inline-flex cursor-pointer items-center gap-1 rounded-md border border-[#8F8A7E] bg-[#C9C4B8] px-2.5 py-1 text-xs text-[#524D46] transition hover:border-rose-500/50 hover:text-rose-900"
               >
                 <Trash2 className="h-3.5 w-3.5" />
                 <span>Clear</span>
@@ -1618,32 +1673,32 @@ export const DownloaderTab: React.FC<DownloaderTabProps> = ({
             </div>
           </div>
 
-          <div className="divide-y divide-[#2A303C] rounded-lg border border-[#2A303C] bg-[#121417]">
+          <div className="divide-y divide-[#8F8A7E] rounded-lg border border-[#8F8A7E] bg-[#AEA99D]">
             {completedFiles.map((file, idx) => (
               <div
                 key={`${file.itemId}-${idx}`}
                 className="flex items-center justify-between gap-3 px-3.5 py-2.5"
               >
                 <div className="flex min-w-0 items-center gap-3">
-                  <span className="shrink-0 rounded border border-[#00F0B5]/40 bg-[#00F0B5]/12 px-2 py-0.5 font-mono text-[11px] font-bold text-[#00F0B5]">
+                  <span className="shrink-0 rounded border border-[#926761]/40 bg-[#926761]/12 px-2 py-0.5 font-mono text-[11px] font-bold text-[#6E4641]">
                     {file.formatLabel}
                   </span>
                   <span
                     title={file.filePath}
-                    className="truncate text-xs font-medium text-[#F1F5F9]"
+                    className="truncate text-xs font-medium text-[#1F1D1A]"
                   >
                     {file.fileName}
                   </span>
                 </div>
                 <div className="flex shrink-0 items-center gap-3">
-                  <span className="font-mono text-xs text-[#94A3B8]">
+                  <span className="font-mono text-xs text-[#524D46]">
                     {formatBytes(file.sizeBytes)}
                   </span>
                   <button
                     type="button"
                     onClick={() => openFolder(file.filePath)}
                     title="Open containing folder"
-                    className="cursor-pointer rounded border border-[#2A303C] bg-[#222730] p-1.5 text-[#94A3B8] transition hover:border-[#00F0B5] hover:text-[#00F0B5]"
+                    className="cursor-pointer rounded border border-[#8F8A7E] bg-[#C9C4B8] p-1.5 text-[#524D46] transition hover:border-[#926761] hover:text-[#6E4641]"
                   >
                     <FolderOpen className="h-3.5 w-3.5" />
                   </button>
