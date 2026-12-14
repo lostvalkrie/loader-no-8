@@ -910,6 +910,32 @@ fn resolve_cookie_browser_spec(browser: &str) -> Option<String> {
     }
 }
 
+fn has_cookie_source(cookie_browser: Option<&str>, cookie_file: Option<&str>) -> bool {
+    if cookie_file
+        .map(str::trim)
+        .is_some_and(|s| !s.is_empty())
+    {
+        return true;
+    }
+    match normalize_cookie_browser(cookie_browser) {
+        Some("auto") => !detect_installed_browsers().is_empty(),
+        Some(_) => true,
+        None => false,
+    }
+}
+
+fn needs_cookie_fallback(stderr: &str) -> bool {
+    let lower = stderr.to_ascii_lowercase();
+    lower.contains("sign in")
+        || lower.contains("login")
+        || lower.contains("members-only")
+        || lower.contains("private video")
+        || lower.contains("confirm you're not a bot")
+        || lower.contains("cookies")
+        || lower.contains("age-restricted")
+        || lower.contains("inappropriate for some users")
+}
+
 fn append_cookie_args(
     args: &mut Vec<String>,
     cookie_browser: Option<&str>,
@@ -1155,24 +1181,23 @@ pub async fn fetch_url_metadata(
         });
     }
 
-    let mut meta_args: Vec<String> = vec![
-        "--dump-json".into(),
-        "--no-playlist".into(),
-        "--no-warnings".into(),
-        "--socket-timeout".into(),
-        "15".into(),
-        "--encoding".into(),
-        "utf-8".into(),
-    ];
-    append_cookie_args(
-        &mut meta_args,
-        cookie_browser.as_deref(),
-        cookie_file.as_deref(),
-    );
-    meta_args.push(trimmed.to_string());
+    let build_meta_args = |browser: Option<&str>, file: Option<&str>| {
+        let mut args: Vec<String> = vec![
+            "--dump-json".into(),
+            "--no-playlist".into(),
+            "--no-warnings".into(),
+            "--socket-timeout".into(),
+            "15".into(),
+            "--encoding".into(),
+            "utf-8".into(),
+        ];
+        append_cookie_args(&mut args, browser, file);
+        args.push(trimmed.to_string());
+        args
+    };
 
-    let output = silent_command("yt-dlp")
-        .args(&meta_args)
+    let mut output = silent_command("yt-dlp")
+        .args(build_meta_args(None, None))
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .output()
@@ -1180,6 +1205,24 @@ pub async fn fetch_url_metadata(
         .map_err(|e| {
             format!("Failed to execute yt-dlp. Ensure yt-dlp is installed and in PATH ({e}).")
         })?;
+
+    if !output.status.success()
+        && has_cookie_source(cookie_browser.as_deref(), cookie_file.as_deref())
+        && needs_cookie_fallback(&String::from_utf8_lossy(&output.stderr))
+    {
+        output = silent_command("yt-dlp")
+            .args(build_meta_args(
+                cookie_browser.as_deref(),
+                cookie_file.as_deref(),
+            ))
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .output()
+            .await
+            .map_err(|e| {
+                format!("Failed to execute yt-dlp. Ensure yt-dlp is installed and in PATH ({e}).")
+            })?;
+    }
 
     if !output.status.success() {
         let stderr = String::from_utf8_lossy(&output.stderr);
@@ -2171,97 +2214,157 @@ pub async fn start_download(
             },
         );
 
-        let temp_dir = create_staging_dir(&output_dir, &format!("loader-no-8-dl-{idx}"))?;
-        let args = build_yt_dlp_args(
-            &url,
-            format_id,
-            &request.resolution,
-            &temp_dir,
+        let mut temp_dir = create_staging_dir(&output_dir, &format!("loader-no-8-dl-{idx}"))?;
+        let mut last_stderr = String::new();
+        let mut current_percent: f64 = 0.0;
+        let mut status_res = Ok(std::process::ExitStatus::default());
+
+        let can_retry_cookies = has_cookie_source(
             request.cookie_browser.as_deref(),
             request.cookie_file.as_deref(),
         );
+        let attempts: [(Option<&str>, Option<&str>); 2] = [
+            (None, None),
+            (
+                request.cookie_browser.as_deref(),
+                request.cookie_file.as_deref(),
+            ),
+        ];
 
-        let mut child = match silent_command("yt-dlp")
-            .args(&args)
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-        {
-            Ok(c) => c,
-            Err(e) => {
+        for (attempt_idx, (try_browser, try_file)) in attempts.into_iter().enumerate() {
+            if attempt_idx == 1 {
+                if state.download_cancelled.load(Ordering::SeqCst)
+                    || !can_retry_cookies
+                    || !needs_cookie_fallback(&last_stderr)
+                {
+                    break;
+                }
                 let _ = std::fs::remove_dir_all(&temp_dir);
-                return Err(format!("Failed to start yt-dlp: {e}"));
-            }
-        };
-
-        {
-            let mut pid_guard = state.download_pid.lock().await;
-            *pid_guard = child.id();
-        }
-
-        let mut rx = spawn_process_line_reader(&mut child);
-
-        let mut last_stderr = String::new();
-        let mut current_percent: f64 = 0.0;
-        let mut last_emit: Option<Instant> = None;
-
-        while let Some((is_err, line)) = rx.recv().await {
-            if state.download_cancelled.load(Ordering::SeqCst) {
-                let _ = child.start_kill();
-                break;
+                temp_dir = create_staging_dir(&output_dir, &format!("loader-no-8-dl-{idx}-c"))?;
+                last_stderr.clear();
+                current_percent = 0.0;
             }
 
-            let trimmed = line.trim();
-            if trimmed.is_empty() {
-                continue;
+            let args = build_yt_dlp_args(
+                &url,
+                format_id,
+                &request.resolution,
+                &temp_dir,
+                try_browser,
+                try_file,
+            );
+
+            let mut child = match silent_command("yt-dlp")
+                .args(&args)
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped())
+                .spawn()
+            {
+                Ok(c) => c,
+                Err(e) => {
+                    let _ = std::fs::remove_dir_all(&temp_dir);
+                    return Err(format!("Failed to start yt-dlp: {e}"));
+                }
+            };
+
+            {
+                let mut pid_guard = state.download_pid.lock().await;
+                *pid_guard = child.id();
             }
 
-            if is_err {
-                last_stderr = trimmed.to_string();
-                continue;
-            }
+            let mut rx = spawn_process_line_reader(&mut child);
+            let mut last_emit: Option<Instant> = None;
 
-            if let Some(rest) = trimmed.strip_prefix("L8PROG|") {
-                let parts: Vec<&str> = rest.split('|').collect();
-                if parts.len() >= 6 {
-                    if let Some(pct) = parse_percent_str(parts[0]) {
-                        let raw_pct = pct.clamp(0.0, 100.0);
-                        // Scale download phase to 0..65% when an H.264 transcode follows
-                        current_percent = if is_forced_mp4_transcode {
-                            raw_pct * 0.65
-                        } else {
-                            raw_pct
-                        };
-                    }
-                    let speed_raw = parts[1].trim();
-                    let eta_raw = parts[2].trim();
-                    let speed = if speed_raw.is_empty()
-                        || speed_raw == "Unknown B/s"
-                        || speed_raw == "NA"
-                    {
-                        "--".to_string()
-                    } else {
-                        speed_raw.to_string()
-                    };
-                    let eta = if eta_raw.is_empty() || eta_raw == "Unknown" || eta_raw == "NA" {
-                        "--:--".to_string()
-                    } else {
-                        eta_raw.to_string()
-                    };
-                    let downloaded_bytes = parse_u64_opt(parts[3]);
-                    let total_bytes = parse_u64_opt(parts[4]).or_else(|| parse_u64_opt(parts[5]));
+            while let Some((is_err, line)) = rx.recv().await {
+                if state.download_cancelled.load(Ordering::SeqCst) {
+                    let _ = child.start_kill();
+                    break;
+                }
 
-                    if let Some(prev) = last_emit {
-                        if prev.elapsed() < Duration::from_millis(90) {
-                            continue;
+                let trimmed = line.trim();
+                if trimmed.is_empty() {
+                    continue;
+                }
+
+                if is_err {
+                    last_stderr = trimmed.to_string();
+                    continue;
+                }
+
+                if let Some(rest) = trimmed.strip_prefix("L8PROG|") {
+                    let parts: Vec<&str> = rest.split('|').collect();
+                    if parts.len() >= 6 {
+                        if let Some(pct) = parse_percent_str(parts[0]) {
+                            let raw_pct = pct.clamp(0.0, 100.0);
+                            // Scale download phase to 0..65% when an H.264 transcode follows
+                            current_percent = if is_forced_mp4_transcode {
+                                raw_pct * 0.65
+                            } else {
+                                raw_pct
+                            };
                         }
+                        let speed_raw = parts[1].trim();
+                        let eta_raw = parts[2].trim();
+                        let speed = if speed_raw.is_empty()
+                            || speed_raw == "Unknown B/s"
+                            || speed_raw == "NA"
+                        {
+                            "--".to_string()
+                        } else {
+                            speed_raw.to_string()
+                        };
+                        let eta = if eta_raw.is_empty() || eta_raw == "Unknown" || eta_raw == "NA" {
+                            "--:--".to_string()
+                        } else {
+                            eta_raw.to_string()
+                        };
+                        let downloaded_bytes = parse_u64_opt(parts[3]);
+                        let total_bytes =
+                            parse_u64_opt(parts[4]).or_else(|| parse_u64_opt(parts[5]));
+
+                        if let Some(prev) = last_emit {
+                            if prev.elapsed() < Duration::from_millis(90) {
+                                continue;
+                            }
+                        }
+                        last_emit = Some(Instant::now());
+
+                        let overall = (((idx as f64) + (current_percent / 100.0))
+                            / (total_formats as f64))
+                            * 100.0;
+
+                        let _ = app.emit(
+                            "download-progress",
+                            DownloadProgressEvent {
+                                job_id: request.job_id.clone(),
+                                format_id: format_id.clone(),
+                                format_label: format_label.clone(),
+                                format_index,
+                                total_formats,
+                                percent: current_percent,
+                                overall_percent: overall.clamp(0.0, 99.5),
+                                speed,
+                                eta,
+                                downloaded_bytes,
+                                total_bytes,
+                                status: "downloading".to_string(),
+                                message: format!(
+                                    "Downloading {format_label} ({format_index}/{total_formats})"
+                                ),
+                                output_path: None,
+                            },
+                        );
                     }
-                    last_emit = Some(Instant::now());
-
-                    let overall = (((idx as f64) + (current_percent / 100.0))
-                        / (total_formats as f64))
-                        * 100.0;
-
+                } else if trimmed.starts_with("[ExtractAudio]")
+                    || trimmed.starts_with("[Merger]")
+                    || trimmed.starts_with("[VideoConvertor]")
+                    || trimmed.starts_with("[VideoRemuxer]")
+                    || trimmed.starts_with("[EmbedThumbnail]")
+                    || trimmed.starts_with("[Metadata]")
+                {
+                    let mux_pct = if is_forced_mp4_transcode { 65.0 } else { 97.0 };
+                    let overall =
+                        (((idx as f64) + (mux_pct / 100.0)) / (total_formats as f64)) * 100.0;
                     let _ = app.emit(
                         "download-progress",
                         DownloadProgressEvent {
@@ -2270,55 +2373,29 @@ pub async fn start_download(
                             format_label: format_label.clone(),
                             format_index,
                             total_formats,
-                            percent: current_percent,
+                            percent: mux_pct,
                             overall_percent: overall.clamp(0.0, 99.5),
-                            speed,
-                            eta,
-                            downloaded_bytes,
-                            total_bytes,
-                            status: "downloading".to_string(),
-                            message: format!(
-                                "Downloading {format_label} ({format_index}/{total_formats})"
-                            ),
+                            speed: "FFmpeg".to_string(),
+                            eta: "00:01".to_string(),
+                            downloaded_bytes: None,
+                            total_bytes: None,
+                            status: "postprocessing".to_string(),
+                            message: format!("Muxing {format_label}..."),
                             output_path: None,
                         },
                     );
                 }
-            } else if trimmed.starts_with("[ExtractAudio]")
-                || trimmed.starts_with("[Merger]")
-                || trimmed.starts_with("[VideoConvertor]")
-                || trimmed.starts_with("[VideoRemuxer]")
-                || trimmed.starts_with("[EmbedThumbnail]")
-                || trimmed.starts_with("[Metadata]")
-            {
-                let mux_pct = if is_forced_mp4_transcode { 65.0 } else { 97.0 };
-                let overall = (((idx as f64) + (mux_pct / 100.0)) / (total_formats as f64)) * 100.0;
-                let _ = app.emit(
-                    "download-progress",
-                    DownloadProgressEvent {
-                        job_id: request.job_id.clone(),
-                        format_id: format_id.clone(),
-                        format_label: format_label.clone(),
-                        format_index,
-                        total_formats,
-                        percent: mux_pct,
-                        overall_percent: overall.clamp(0.0, 99.5),
-                        speed: "FFmpeg".to_string(),
-                        eta: "00:01".to_string(),
-                        downloaded_bytes: None,
-                        total_bytes: None,
-                        status: "postprocessing".to_string(),
-                        message: format!("Muxing {format_label}..."),
-                        output_path: None,
-                    },
-                );
             }
-        }
 
-        let status_res = child.wait().await;
-        {
-            let mut pid_guard = state.download_pid.lock().await;
-            *pid_guard = None;
+            status_res = child.wait().await;
+            {
+                let mut pid_guard = state.download_pid.lock().await;
+                *pid_guard = None;
+            }
+
+            if matches!(&status_res, Ok(exit) if exit.success()) {
+                break;
+            }
         }
 
         if state.download_cancelled.load(Ordering::SeqCst) {
@@ -2570,7 +2647,7 @@ pub async fn cancel_download(state: State<'_, Arc<ProcessManager>>) -> Result<()
 mod tests {
     use super::{
         extract_audio_quality_info, extract_pinterest_pin_id, format_yt_dlp_stderr,
-        image_ext_from_url, normalize_cookie_browser, normalize_search_tokens,
+        image_ext_from_url, needs_cookie_fallback, normalize_cookie_browser, normalize_search_tokens,
         parse_archive_duration_secs, parse_youtube_picks_json, percent_encode_path_segment,
         youtube_feed_target,
     };
@@ -2651,6 +2728,8 @@ mod tests {
     fn parses_youtube_picks_and_feeds() {
         assert_eq!(normalize_cookie_browser(Some("auto")), Some("auto"));
         assert_eq!(normalize_cookie_browser(Some("Zen")), Some("zen"));
+        assert!(needs_cookie_fallback("ERROR: Sign in to confirm you're not a bot"));
+        assert!(!needs_cookie_fallback("ERROR: HTTP Error 503: Service Unavailable"));
         assert_eq!(youtube_feed_target("rec"), Some(":ytrec"));
         assert!(format_yt_dlp_stderr(b"Extracted 0 cookies from firefox\nERROR: Login details are needed", "fallback").contains("No active YouTube cookies"));
         assert_eq!(youtube_feed_target("liked"), Some(":ytfav"));
