@@ -1061,14 +1061,7 @@ async fn run_yt_dlp_picks(
     }
 
     let stdout = String::from_utf8_lossy(&output.stdout);
-    let items = parse_youtube_picks_json(&stdout, limit as usize)?;
-    if items.is_empty() {
-        return Err(
-            "No videos returned. Ensure YouTube is signed in in the chosen browser or provide cookies.txt."
-                .to_string(),
-        );
-    }
-    Ok(items)
+    parse_youtube_picks_json(&stdout, limit as usize)
 }
 
 #[tauri::command]
@@ -1099,11 +1092,16 @@ pub async fn fetch_youtube_picks(
                 );
             }
             let mut last_err = None;
+            let mut saw_empty_ok = false;
             for candidate in detected {
                 match run_yt_dlp_picks(target, limit, Some(&candidate), None).await {
-                    Ok(items) => return Ok(items),
+                    Ok(items) if !items.is_empty() => return Ok(items),
+                    Ok(_) => saw_empty_ok = true,
                     Err(err) => last_err = Some(err),
                 }
+            }
+            if saw_empty_ok {
+                return Ok(Vec::new());
             }
             Err(last_err.unwrap_or_else(|| {
                 "No signed-in YouTube session found in detected browsers. Try cookies.txt."
