@@ -60,6 +60,33 @@ pub struct DownloadRequest {
     pub uploader: Option<String>,
     #[serde(default)]
     pub is_lossless_audio: bool,
+    #[serde(default)]
+    pub cookie_browser: Option<String>,
+    #[serde(default)]
+    pub cookie_file: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct YoutubePicksRequest {
+    pub feed: String,
+    #[serde(default)]
+    pub cookie_browser: Option<String>,
+    #[serde(default)]
+    pub cookie_file: Option<String>,
+    #[serde(default)]
+    pub limit: Option<u32>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct YoutubePickItem {
+    pub id: String,
+    pub title: String,
+    pub url: String,
+    pub channel: Option<String>,
+    pub duration_formatted: String,
+    pub thumbnail: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

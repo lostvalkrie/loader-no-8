@@ -52,6 +52,24 @@ export interface DownloadRequest {
   durationSecs?: number | null;
   uploader?: string | null;
   isLosslessAudio?: boolean;
+  cookieBrowser?: string | null;
+  cookieFile?: string | null;
+}
+
+export interface YoutubePicksRequest {
+  feed: string;
+  cookieBrowser?: string | null;
+  cookieFile?: string | null;
+  limit?: number;
+}
+
+export interface YoutubePickItem {
+  id: string;
+  title: string;
+  url: string;
+  channel: string | null;
+  durationFormatted: string;
+  thumbnail: string | null;
 }
 
 export interface DownloadProgressEvent {

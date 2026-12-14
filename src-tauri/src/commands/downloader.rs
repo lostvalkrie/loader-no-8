@@ -8,7 +8,7 @@ use serde_json::Value;
 use tauri::{AppHandle, Emitter, State};
 use crate::models::{
     DownloadBatchResult, DownloadProgressEvent, DownloadRequest, MediaMetadata, ResolutionOption,
-    SavedFileRecord,
+    SavedFileRecord, YoutubePickItem, YoutubePicksRequest,
 };
 use crate::utils::{
     bundled_ffmpeg_dir, create_staging_dir, format_duration, format_eta_seconds,
@@ -742,8 +742,195 @@ fn resolution_label_for_height(h: u32) -> String {
     }
 }
 
+fn normalize_cookie_browser(raw: Option<&str>) -> Option<&'static str> {
+    let lower = raw?.trim().to_ascii_lowercase();
+    match lower.as_str() {
+        "firefox" => Some("firefox"),
+        "chrome" => Some("chrome"),
+        "edge" => Some("edge"),
+        "brave" => Some("brave"),
+        "opera" => Some("opera"),
+        "vivaldi" => Some("vivaldi"),
+        "chromium" => Some("chromium"),
+        _ => None,
+    }
+}
+
+fn append_cookie_args(
+    args: &mut Vec<String>,
+    cookie_browser: Option<&str>,
+    cookie_file: Option<&str>,
+) {
+    if let Some(file) = cookie_file.map(str::trim).filter(|s| !s.is_empty()) {
+        args.extend(["--cookies".into(), file.to_string()]);
+        return;
+    }
+    if let Some(browser) = normalize_cookie_browser(cookie_browser) {
+        args.extend(["--cookies-from-browser".into(), browser.to_string()]);
+    }
+}
+
+fn youtube_feed_target(feed: &str) -> Option<&'static str> {
+    match feed.trim().to_ascii_lowercase().as_str() {
+        "rec" | "recommended" => Some(":ytrec"),
+        "liked" | "fav" => Some(":ytfav"),
+        "watch_later" | "wl" => Some(":ytwatchlater"),
+        "subs" | "subscriptions" => Some(":ytsubs"),
+        "mix" => Some("https://www.youtube.com/playlist?list=RDMM"),
+        _ => None,
+    }
+}
+
+fn format_yt_dlp_stderr(stderr: &[u8], fallback: &str) -> String {
+    let text = String::from_utf8_lossy(stderr);
+    let err_line = text
+        .lines()
+        .rev()
+        .find(|l| !l.trim().is_empty())
+        .unwrap_or(fallback);
+    err_line.trim_start_matches("ERROR: ").to_string()
+}
+
+fn parse_youtube_picks_json(raw: &str, limit: usize) -> Result<Vec<YoutubePickItem>, String> {
+    let json: Value = serde_json::from_str(raw.trim()).or_else(|_| {
+        let first_json_line = raw
+            .lines()
+            .find(|line| line.trim_start().starts_with('{'))
+            .ok_or_else(|| "yt-dlp returned an empty playlist response.".to_string())?;
+        serde_json::from_str(first_json_line)
+            .map_err(|e| format!("Failed to parse YouTube feed JSON: {e}"))
+    })?;
+    let entries = json
+        .get("entries")
+        .and_then(|v| v.as_array())
+        .map(|v| v.as_slice())
+        .unwrap_or(&[]);
+
+    let mut items = Vec::new();
+    for entry in entries.iter().take(limit) {
+        let Some(id) = entry
+            .get("id")
+            .and_then(|v| v.as_str())
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        else {
+            continue;
+        };
+        let title = entry
+            .get("title")
+            .and_then(|v| v.as_str())
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or("Untitled Video")
+            .to_string();
+        if title == "[Deleted video]" || title == "[Private video]" {
+            continue;
+        }
+        let url = entry
+            .get("url")
+            .and_then(|v| v.as_str())
+            .filter(|u| u.starts_with("http://") || u.starts_with("https://"))
+            .map(|u| u.to_string())
+            .unwrap_or_else(|| format!("https://www.youtube.com/watch?v={id}"));
+        let channel = entry
+            .get("channel")
+            .or_else(|| entry.get("uploader"))
+            .and_then(|v| v.as_str())
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(|s| s.to_string());
+        let duration_secs = entry.get("duration").and_then(|v| v.as_f64());
+        let duration_formatted = format_duration(duration_secs);
+        let thumbnail = entry
+            .get("thumbnails")
+            .and_then(|v| v.as_array())
+            .and_then(|arr| arr.last())
+            .and_then(|t| t.get("url"))
+            .and_then(|v| v.as_str())
+            .map(|s| s.to_string())
+            .or_else(|| Some(format!("https://i.ytimg.com/vi/{id}/hqdefault.jpg")));
+
+        items.push(YoutubePickItem {
+            id: id.to_string(),
+            title,
+            url,
+            channel,
+            duration_formatted,
+            thumbnail,
+        });
+    }
+    Ok(items)
+}
+
 #[tauri::command]
-pub async fn fetch_url_metadata(url: String) -> Result<MediaMetadata, String> {
+pub async fn fetch_youtube_picks(
+    request: YoutubePicksRequest,
+) -> Result<Vec<YoutubePickItem>, String> {
+    let target = youtube_feed_target(&request.feed)
+        .ok_or_else(|| "Unsupported YouTube feed preset.".to_string())?;
+    let limit = request.limit.unwrap_or(5).clamp(1, 15);
+    let has_cookie_file = request
+        .cookie_file
+        .as_deref()
+        .map(str::trim)
+        .is_some_and(|s| !s.is_empty());
+    let has_cookie_browser = normalize_cookie_browser(request.cookie_browser.as_deref()).is_some();
+
+    if !has_cookie_file && !has_cookie_browser {
+        return Err("Select a browser session or cookies.txt file first.".to_string());
+    }
+
+    let limit_str = limit.to_string();
+    let mut args: Vec<String> = vec![
+        "--dump-single-json".into(),
+        "--flat-playlist".into(),
+        "--playlist-end".into(),
+        limit_str,
+        "--no-warnings".into(),
+        "--socket-timeout".into(),
+        "15".into(),
+        "--encoding".into(),
+        "utf-8".into(),
+    ];
+    append_cookie_args(
+        &mut args,
+        request.cookie_browser.as_deref(),
+        request.cookie_file.as_deref(),
+    );
+    args.push(target.to_string());
+
+    let output = silent_command("yt-dlp")
+        .args(&args)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .output()
+        .await
+        .map_err(|e| format!("Failed to execute yt-dlp ({e})."))?;
+
+    if !output.status.success() {
+        return Err(format_yt_dlp_stderr(
+            &output.stderr,
+            "Could not load YouTube account feed.",
+        ));
+    }
+
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let items = parse_youtube_picks_json(&stdout, limit as usize)?;
+    if items.is_empty() {
+        return Err(
+            "No videos returned. Ensure YouTube is signed in in the chosen browser or provide cookies.txt."
+                .to_string(),
+        );
+    }
+    Ok(items)
+}
+
+#[tauri::command]
+pub async fn fetch_url_metadata(
+    url: String,
+    cookie_browser: Option<String>,
+    cookie_file: Option<String>,
+) -> Result<MediaMetadata, String> {
     let trimmed = url.trim();
     if trimmed.is_empty() {
         return Err("Please enter a valid media URL.".to_string());
@@ -780,17 +967,24 @@ pub async fn fetch_url_metadata(url: String) -> Result<MediaMetadata, String> {
         });
     }
 
+    let mut meta_args: Vec<String> = vec![
+        "--dump-json".into(),
+        "--no-playlist".into(),
+        "--no-warnings".into(),
+        "--socket-timeout".into(),
+        "15".into(),
+        "--encoding".into(),
+        "utf-8".into(),
+    ];
+    append_cookie_args(
+        &mut meta_args,
+        cookie_browser.as_deref(),
+        cookie_file.as_deref(),
+    );
+    meta_args.push(trimmed.to_string());
+
     let output = silent_command("yt-dlp")
-        .args([
-            "--dump-json",
-            "--no-playlist",
-            "--no-warnings",
-            "--socket-timeout",
-            "15",
-            "--encoding",
-            "utf-8",
-            trimmed,
-        ])
+        .args(&meta_args)
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .output()
@@ -946,6 +1140,8 @@ fn build_yt_dlp_args(
     format_id: &str,
     resolution: &str,
     temp_dir: &Path,
+    cookie_browser: Option<&str>,
+    cookie_file: Option<&str>,
 ) -> Vec<String> {
     let mut args: Vec<String> = vec![
         "--newline".into(),
@@ -1082,6 +1278,7 @@ fn build_yt_dlp_args(
         }
     }
 
+    append_cookie_args(&mut args, cookie_browser, cookie_file);
     args.push(url.to_string());
     args
 }
@@ -1787,7 +1984,14 @@ pub async fn start_download(
         );
 
         let temp_dir = create_staging_dir(&output_dir, &format!("loader-no-8-dl-{idx}"))?;
-        let args = build_yt_dlp_args(&url, format_id, &request.resolution, &temp_dir);
+        let args = build_yt_dlp_args(
+            &url,
+            format_id,
+            &request.resolution,
+            &temp_dir,
+            request.cookie_browser.as_deref(),
+            request.cookie_file.as_deref(),
+        );
 
         let mut child = match silent_command("yt-dlp")
             .args(&args)
@@ -2178,7 +2382,8 @@ pub async fn cancel_download(state: State<'_, Arc<ProcessManager>>) -> Result<()
 mod tests {
     use super::{
         extract_audio_quality_info, extract_pinterest_pin_id, image_ext_from_url,
-        normalize_search_tokens, parse_archive_duration_secs, percent_encode_path_segment,
+        normalize_search_tokens, parse_archive_duration_secs, parse_youtube_picks_json,
+        percent_encode_path_segment, youtube_feed_target,
     };
 
     #[test]
@@ -2251,5 +2456,24 @@ mod tests {
             extract_audio_quality_info(&lossless),
             (Some("FLAC · Lossless".to_string()), true)
         );
+    }
+
+    #[test]
+    fn parses_youtube_picks_and_feeds() {
+        assert_eq!(youtube_feed_target("rec"), Some(":ytrec"));
+        assert_eq!(youtube_feed_target("liked"), Some(":ytfav"));
+        assert_eq!(youtube_feed_target("watch_later"), Some(":ytwatchlater"));
+        assert_eq!(youtube_feed_target("invalid"), None);
+
+        let payload = r#"{"entries":[
+            {"id":"abc123","title":"Demo Track","channel":"Artist","duration":125},
+            {"id":"skip1","title":"[Private video]"},
+            {"id":"def456","title":"Second Pick","uploader":"Chan2","duration":60,"url":"https://www.youtube.com/watch?v=def456"}
+        ]}"#;
+        let items = parse_youtube_picks_json(payload, 5).unwrap();
+        assert_eq!(items.len(), 2);
+        assert_eq!(items[0].url, "https://www.youtube.com/watch?v=abc123");
+        assert_eq!(items[0].duration_formatted, "02:05");
+        assert_eq!(items[1].channel.as_deref(), Some("Chan2"));
     }
 }

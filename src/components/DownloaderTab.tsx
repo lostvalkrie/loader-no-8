@@ -6,8 +6,10 @@ import {
   ChevronDown,
   ClipboardPaste,
   Clock,
+  Cookie,
   Download,
   ExternalLink,
+  FileText,
   Film,
   FolderOpen,
   Globe,
@@ -16,22 +18,27 @@ import {
   Loader2,
   Music,
   Plus,
+  RefreshCw,
   Search,
   Sparkles,
   Square,
   Trash2,
+  Tv,
   User,
   X,
 } from "lucide-react";
 import {
   cancelDownload,
   fetchUrlMetadata,
+  fetchYoutubePicks,
   formatBytes,
   formatViewCount,
   isValidMediaUrl,
   openFolder,
+  pickCookiesFile,
   startDownload,
 } from "../api/tauri";
+import { recordSavedFilesStats } from "../stats";
 import {
   DEFAULT_IMAGE_TEMPLATES,
   DEFAULT_MEDIA_TEMPLATES,
@@ -44,10 +51,66 @@ import {
   type DownloadTemplate,
   type MediaMetadata,
   type SavedFileRecord,
+  type YoutubePickItem,
 } from "../types";
 
 const MEDIA_TEMPLATES_STORAGE_KEY = "loader8.templates.media.v1";
 const IMAGE_TEMPLATES_STORAGE_KEY = "loader8.templates.image.v1";
+const YT_COOKIES_STORAGE_KEY = "loader8.yt_cookies.v1";
+
+type CookieBrowser =
+  | "firefox"
+  | "chrome"
+  | "edge"
+  | "brave"
+  | "opera"
+  | "vivaldi"
+  | "chromium"
+  | "";
+
+type YoutubeFeedId = "rec" | "liked" | "watch_later" | "subs" | "mix";
+
+const COOKIE_BROWSERS: { id: CookieBrowser; label: string }[] = [
+  { id: "firefox", label: "Firefox" },
+  { id: "chrome", label: "Chrome" },
+  { id: "edge", label: "Edge" },
+  { id: "brave", label: "Brave" },
+  { id: "opera", label: "Opera" },
+  { id: "vivaldi", label: "Vivaldi" },
+  { id: "chromium", label: "Chromium" },
+  { id: "", label: "No browser" },
+];
+
+const YOUTUBE_FEEDS: { id: YoutubeFeedId; label: string }[] = [
+  { id: "rec", label: "Recommendations" },
+  { id: "liked", label: "Liked" },
+  { id: "watch_later", label: "Watch Later" },
+  { id: "subs", label: "Subscriptions" },
+  { id: "mix", label: "My Mix" },
+];
+
+function loadCookiePrefs(): {
+  browser: CookieBrowser;
+  cookiesFile: string | null;
+} {
+  try {
+    const raw = window.localStorage.getItem(YT_COOKIES_STORAGE_KEY);
+    if (!raw) return { browser: "firefox", cookiesFile: null };
+    const parsed = JSON.parse(raw);
+    const browser =
+      typeof parsed?.browser === "string" &&
+      COOKIE_BROWSERS.some((b) => b.id === parsed.browser)
+        ? (parsed.browser as CookieBrowser)
+        : "firefox";
+    const cookiesFile =
+      typeof parsed?.cookiesFile === "string" && parsed.cookiesFile.trim()
+        ? parsed.cookiesFile
+        : null;
+    return { browser, cookiesFile };
+  } catch {
+    return { browser: "firefox", cookiesFile: null };
+  }
+}
 
 function loadTemplates(
   storageKey: string,
@@ -103,6 +166,19 @@ export const DownloaderTab: React.FC<DownloaderTabProps> = ({
   const [resOpen, setResOpen] = useState(false);
   const [tplOpen, setTplOpen] = useState(false);
 
+  const [ytPanelOpen, setYtPanelOpen] = useState(false);
+  const [cookieBrowser, setCookieBrowser] = useState<CookieBrowser>(
+    () => loadCookiePrefs().browser,
+  );
+  const [cookieFile, setCookieFile] = useState<string | null>(
+    () => loadCookiePrefs().cookiesFile,
+  );
+  const [ytFeed, setYtFeed] = useState<YoutubeFeedId>("rec");
+  const [ytLimit, setYtLimit] = useState<5 | 10>(5);
+  const [ytPicks, setYtPicks] = useState<YoutubePickItem[]>([]);
+  const [isFetchingPicks, setIsFetchingPicks] = useState(false);
+  const [picksError, setPicksError] = useState<string | null>(null);
+
   const [isDownloading, setIsDownloading] = useState(false);
   const [progress, setProgress] = useState<DownloadProgressEvent | null>(null);
   const [downloadError, setDownloadError] = useState<string | null>(null);
@@ -127,8 +203,7 @@ export const DownloaderTab: React.FC<DownloaderTabProps> = ({
         MEDIA_TEMPLATES_STORAGE_KEY,
         JSON.stringify(mediaTemplates),
       );
-    } catch {
-    }
+    } catch {}
   }, [mediaTemplates]);
 
   useEffect(() => {
@@ -137,9 +212,17 @@ export const DownloaderTab: React.FC<DownloaderTabProps> = ({
         IMAGE_TEMPLATES_STORAGE_KEY,
         JSON.stringify(imageTemplates),
       );
-    } catch {
-    }
+    } catch {}
   }, [imageTemplates]);
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(
+        YT_COOKIES_STORAGE_KEY,
+        JSON.stringify({ browser: cookieBrowser, cookiesFile: cookieFile }),
+      );
+    } catch {}
+  }, [cookieBrowser, cookieFile]);
 
   useEffect(() => {
     setIsAddingTemplate(false);
@@ -231,7 +314,11 @@ export const DownloaderTab: React.FC<DownloaderTabProps> = ({
     setMetaError(null);
 
     try {
-      const info = await fetchUrlMetadata(trimmed);
+      const info = await fetchUrlMetadata(
+        trimmed,
+        cookieBrowser || null,
+        cookieFile || null,
+      );
       if (fetchSeqRef.current !== seq) return;
       setMetadata(info);
       setResOpen(false);
@@ -284,6 +371,46 @@ export const DownloaderTab: React.FC<DownloaderTabProps> = ({
     lastFetchedUrlRef.current = "";
   };
 
+  const handlePickCookiesFile = async () => {
+    try {
+      const picked = await pickCookiesFile();
+      if (picked) {
+        setCookieFile(picked);
+        setPicksError(null);
+      }
+    } catch (err) {
+      setPicksError(typeof err === "string" ? err : String(err));
+    }
+  };
+
+  const handleFetchYoutubePicks = async () => {
+    if (!cookieBrowser && !cookieFile) {
+      setPicksError("Select a signed-in browser or load a cookies.txt file.");
+      return;
+    }
+    setIsFetchingPicks(true);
+    setPicksError(null);
+    try {
+      const items = await fetchYoutubePicks({
+        feed: ytFeed,
+        cookieBrowser: cookieBrowser || null,
+        cookieFile: cookieFile || null,
+        limit: ytLimit,
+      });
+      setYtPicks(items);
+    } catch (err) {
+      setPicksError(typeof err === "string" ? err : String(err));
+    } finally {
+      setIsFetchingPicks(false);
+    }
+  };
+
+  const handleSelectYtPick = (item: YoutubePickItem) => {
+    setUrl(item.url);
+    setYtPanelOpen(false);
+    triggerMetadataFetch(item.url, true);
+  };
+
   const setActiveFormats = isImagePin
     ? setSelectedImageFormats
     : setSelectedFormats;
@@ -321,7 +448,8 @@ export const DownloaderTab: React.FC<DownloaderTabProps> = ({
     return activeFormatDefs.find((f) => f.id === id)?.label ?? id.toUpperCase();
   };
 
-  const joinFormatLabels = (ids: string[]) => ids.map(getFormatLabel).join(" + ");
+  const joinFormatLabels = (ids: string[]) =>
+    ids.map(getFormatLabel).join(" + ");
 
   const isTemplateActive = (tpl: DownloadTemplate) =>
     tpl.formats.length === activeFormats.length &&
@@ -433,10 +561,13 @@ export const DownloaderTab: React.FC<DownloaderTabProps> = ({
         durationSecs: metadata?.durationSecs ?? null,
         uploader: metadata?.uploader ?? null,
         isLosslessAudio: metadata?.isLosslessAudio ?? false,
+        cookieBrowser: cookieBrowser || null,
+        cookieFile: cookieFile || null,
       });
 
       if (res.savedFiles.length > 0) {
         setCompletedFiles((prev) => [...res.savedFiles, ...prev]);
+        recordSavedFilesStats(res.savedFiles, "download");
       }
       if (res.errors.length > 0) {
         setDownloadError(res.errors.join(" | "));
@@ -456,6 +587,10 @@ export const DownloaderTab: React.FC<DownloaderTabProps> = ({
       // ignore
     }
   };
+
+  const cookieFileBaseName = cookieFile
+    ? cookieFile.split(/[\\/]/).pop() || cookieFile
+    : null;
 
   const renderFormatGroup = (
     title: string,
@@ -577,6 +712,30 @@ export const DownloaderTab: React.FC<DownloaderTabProps> = ({
             <span>{isFetchingMeta ? "Inspecting..." : "Fetch Info"}</span>
           </button>
 
+          <button
+            type="button"
+            onClick={() => {
+              setYtPanelOpen((prev) => !prev);
+              setSourcesOpen(false);
+              setResOpen(false);
+              setTplOpen(false);
+            }}
+            aria-expanded={ytPanelOpen}
+            className={`inline-flex cursor-pointer items-center gap-1.5 rounded-lg border px-3 py-2.5 text-xs font-semibold transition ${
+              ytPanelOpen || ytPicks.length > 0
+                ? "border-[#00F0B5] bg-[#222730] text-[#00F0B5] shadow-[0_0_16px_rgba(0,240,181,0.12)]"
+                : "border-[#2A303C] bg-[#222730] text-[#F1F5F9] hover:border-[#00F0B5] hover:text-[#00F0B5]"
+            }`}
+          >
+            <Tv className="h-4 w-4 text-[#00F0B5]" />
+            <span>YT Account</span>
+            <ChevronDown
+              className={`h-3.5 w-3.5 text-[#94A3B8] transition-transform duration-150 ${
+                ytPanelOpen ? "rotate-180 text-[#00F0B5]" : ""
+              }`}
+            />
+          </button>
+
           <div ref={sourcesMenuRef} className="relative">
             <button
               type="button"
@@ -643,6 +802,159 @@ export const DownloaderTab: React.FC<DownloaderTabProps> = ({
             )}
           </div>
         </div>
+
+        {ytPanelOpen && (
+          <div className="mt-3 space-y-3 rounded-lg border border-[#2A303C] bg-[#121417]/80 p-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center gap-1.5">
+                {YOUTUBE_FEEDS.map((feed) => {
+                  const active = ytFeed === feed.id;
+                  return (
+                    <button
+                      key={feed.id}
+                      type="button"
+                      onClick={() => setYtFeed(feed.id)}
+                      className={`cursor-pointer rounded-md border px-2.5 py-1 text-xs font-medium transition ${
+                        active
+                          ? "border-[#00F0B5] bg-[#00F0B5]/12 text-[#00F0B5]"
+                          : "border-[#2A303C] bg-[#222730] text-[#94A3B8] hover:border-[#00F0B5]/60 hover:text-[#F1F5F9]"
+                      }`}
+                    >
+                      {feed.label}
+                    </button>
+                  );
+                })}
+              </div>
+
+              <div className="flex items-center gap-2">
+                <div className="inline-flex rounded-md border border-[#2A303C] bg-[#222730] p-0.5 text-[11px] font-mono">
+                  {([5, 10] as const).map((n) => (
+                    <button
+                      key={n}
+                      type="button"
+                      onClick={() => setYtLimit(n)}
+                      className={`cursor-pointer rounded px-2 py-0.5 transition ${
+                        ytLimit === n
+                          ? "bg-[#00F0B5] font-bold text-[#121417]"
+                          : "text-[#94A3B8] hover:text-[#F1F5F9]"
+                      }`}
+                    >
+                      {n}
+                    </button>
+                  ))}
+                </div>
+
+                <button
+                  type="button"
+                  onClick={handleFetchYoutubePicks}
+                  disabled={isFetchingPicks}
+                  className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg bg-[#00F0B5] px-3 py-1.5 text-xs font-bold text-[#121417] transition hover:bg-[#06BF9A] disabled:cursor-not-allowed disabled:opacity-50"
+                >
+                  {isFetchingPicks ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  ) : (
+                    <RefreshCw className="h-3.5 w-3.5" />
+                  )}
+                  <span>{isFetchingPicks ? "Loading..." : "Load Feed"}</span>
+                </button>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2 border-t border-[#2A303C] pt-2.5 text-xs">
+              <div className="inline-flex items-center gap-1.5 text-[#94A3B8]">
+                <Cookie className="h-3.5 w-3.5 text-[#00F0B5]" />
+                <span>Browser cookies:</span>
+              </div>
+              <select
+                value={cookieBrowser}
+                onChange={(e) =>
+                  setCookieBrowser(e.target.value as CookieBrowser)
+                }
+                className="rounded-md border border-[#2A303C] bg-[#222730] px-2.5 py-1 font-mono text-xs text-[#F1F5F9] outline-none focus:border-[#00F0B5]"
+              >
+                {COOKIE_BROWSERS.map((b) => (
+                  <option key={b.id || "none"} value={b.id}>
+                    {b.label}
+                  </option>
+                ))}
+              </select>
+
+              <button
+                type="button"
+                onClick={handlePickCookiesFile}
+                className="inline-flex cursor-pointer items-center gap-1.5 rounded-md border border-[#2A303C] bg-[#222730] px-2.5 py-1 text-xs font-medium text-[#F1F5F9] transition hover:border-[#00F0B5] hover:text-[#00F0B5]"
+              >
+                <FileText className="h-3.5 w-3.5 text-[#00F0B5]" />
+                <span>{cookieFileBaseName ?? "cookies.txt"}</span>
+              </button>
+
+              {cookieFile && (
+                <button
+                  type="button"
+                  onClick={() => setCookieFile(null)}
+                  title="Clear cookies.txt"
+                  className="cursor-pointer rounded p-1 text-[#94A3B8] transition hover:bg-[#222730] hover:text-rose-300"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              )}
+
+              <span className="text-[11px] text-[#94A3B8]">
+                Reads local browser session (no Google login prompt). If
+                Chrome/Edge is locked on Windows, use Firefox or cookies.txt.
+              </span>
+            </div>
+
+            {picksError && (
+              <div className="rounded-lg border border-rose-500/40 bg-rose-500/10 px-3 py-2 text-xs text-rose-300">
+                {picksError}
+              </div>
+            )}
+
+            {ytPicks.length > 0 && (
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                {ytPicks.map((item) => (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => handleSelectYtPick(item)}
+                    className="flex cursor-pointer items-center gap-2.5 rounded-lg border border-[#2A303C] bg-[#1A1E24] p-2 text-left transition hover:border-[#00F0B5] hover:bg-[#222730]"
+                  >
+                    <div className="relative aspect-video w-24 shrink-0 overflow-hidden rounded border border-[#2A303C] bg-[#121417]">
+                      {item.thumbnail ? (
+                        <img
+                          src={item.thumbnail}
+                          alt={item.title}
+                          className="h-full w-full object-cover"
+                          referrerPolicy="no-referrer"
+                        />
+                      ) : (
+                        <div className="flex h-full w-full items-center justify-center text-[#94A3B8]">
+                          <Film className="h-4 w-4 opacity-50" />
+                        </div>
+                      )}
+                      {item.durationFormatted && (
+                        <span className="absolute right-1 bottom-1 rounded bg-[#121417]/90 px-1 py-0.5 font-mono text-[10px] font-semibold text-[#00F0B5]">
+                          {item.durationFormatted}
+                        </span>
+                      )}
+                    </div>
+                    <div className="min-w-0 flex-1">
+                      <div className="line-clamp-2 text-xs font-semibold leading-snug text-[#F1F5F9]">
+                        {item.title}
+                      </div>
+                      {item.channel && (
+                        <div className="mt-1 truncate text-[11px] text-[#94A3B8]">
+                          {item.channel}
+                        </div>
+                      )}
+                    </div>
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
 
         {metaError && (
           <div className="mt-3 rounded-lg border border-rose-500/40 bg-rose-500/10 px-3 py-2 text-xs text-rose-300">
@@ -798,7 +1110,10 @@ export const DownloaderTab: React.FC<DownloaderTabProps> = ({
 
           <div className="flex flex-wrap items-center gap-2 text-xs">
             {/* Templates Dropdown + Save Current */}
-            <div ref={tplMenuRef} className="relative mr-1 flex items-center gap-1.5">
+            <div
+              ref={tplMenuRef}
+              className="relative mr-1 flex items-center gap-1.5"
+            >
               <span className="text-[11px] font-medium text-[#94A3B8]">
                 Templates:
               </span>
@@ -999,7 +1314,8 @@ export const DownloaderTab: React.FC<DownloaderTabProps> = ({
                         >
                           <Plus className="h-3.5 w-3.5" />
                           <span>
-                            Save current ({joinFormatLabels(orderedActiveFormats)})
+                            Save current (
+                            {joinFormatLabels(orderedActiveFormats)})
                           </span>
                         </button>
                       </div>

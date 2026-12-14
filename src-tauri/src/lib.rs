@@ -5,7 +5,7 @@ pub mod utils;
 use std::sync::Arc;
 use tauri::Manager;
 use commands::converter::{cancel_conversion, probe_local_files, start_conversion};
-use commands::downloader::{cancel_download, fetch_url_metadata, start_download};
+use commands::downloader::{cancel_download, fetch_url_metadata, fetch_youtube_picks, start_download};
 use utils::{check_dependencies, get_settings, init_app_dirs, open_folder, set_output_dir, update_yt_dlp, ProcessManager};
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -27,6 +27,7 @@ pub fn run() {
             set_output_dir,
             open_folder,
             fetch_url_metadata,
+            fetch_youtube_picks,
             start_download,
             cancel_download,
             probe_local_files,

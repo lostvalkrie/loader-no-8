@@ -9,6 +9,8 @@ import type {
   DownloadRequest,
   LocalMediaFile,
   MediaMetadata,
+  YoutubePickItem,
+  YoutubePicksRequest,
   YtDlpUpdateResult,
 } from "../types";
 
@@ -103,8 +105,41 @@ export async function pickLocalMediaFiles(): Promise<string[]> {
   return Array.isArray(selected) ? selected : [selected];
 }
 
-export async function fetchUrlMetadata(url: string): Promise<MediaMetadata> {
-  return invoke<MediaMetadata>("fetch_url_metadata", { url });
+export async function pickCookiesFile(): Promise<string | null> {
+  const selected = await open({
+    directory: false,
+    multiple: false,
+    title: "Select YouTube cookies.txt",
+    filters: [
+      {
+        name: "Cookies File",
+        extensions: ["txt"],
+      },
+      {
+        name: "All Files",
+        extensions: ["*"],
+      },
+    ],
+  });
+  return typeof selected === "string" ? selected : null;
+}
+
+export async function fetchUrlMetadata(
+  url: string,
+  cookieBrowser?: string | null,
+  cookieFile?: string | null,
+): Promise<MediaMetadata> {
+  return invoke<MediaMetadata>("fetch_url_metadata", {
+    url,
+    cookieBrowser: cookieBrowser || null,
+    cookieFile: cookieFile || null,
+  });
+}
+
+export async function fetchYoutubePicks(
+  request: YoutubePicksRequest,
+): Promise<YoutubePickItem[]> {
+  return invoke<YoutubePickItem[]>("fetch_youtube_picks", { request });
 }
 
 export async function startDownload(
