@@ -174,6 +174,7 @@ export const DownloaderTab: React.FC<DownloaderTabProps> = ({
   const [sourcesOpen, setSourcesOpen] = useState(false);
   const [resOpen, setResOpen] = useState(false);
   const [tplOpen, setTplOpen] = useState(false);
+  const [browserOpen, setBrowserOpen] = useState(false);
 
   const [ytPanelOpen, setYtPanelOpen] = useState(false);
   const [cookieBrowser, setCookieBrowser] = useState<CookieBrowser>(
@@ -201,6 +202,7 @@ export const DownloaderTab: React.FC<DownloaderTabProps> = ({
   const sourcesMenuRef = useRef<HTMLDivElement | null>(null);
   const resMenuRef = useRef<HTMLDivElement | null>(null);
   const tplMenuRef = useRef<HTMLDivElement | null>(null);
+  const browserMenuRef = useRef<HTMLDivElement | null>(null);
 
   const isImagePin = metadata?.durationFormatted === "IMAGE";
 
@@ -248,7 +250,7 @@ export const DownloaderTab: React.FC<DownloaderTabProps> = ({
   }, [isImagePin]);
 
   useEffect(() => {
-    if (!sourcesOpen && !resOpen && !tplOpen) return;
+    if (!sourcesOpen && !resOpen && !tplOpen && !browserOpen) return;
 
     const handlePointerDown = (event: MouseEvent) => {
       const target = event.target as Node;
@@ -274,6 +276,13 @@ export const DownloaderTab: React.FC<DownloaderTabProps> = ({
         setTplOpen(false);
         setIsAddingTemplate(false);
       }
+      if (
+        browserOpen &&
+        browserMenuRef.current &&
+        !browserMenuRef.current.contains(target)
+      ) {
+        setBrowserOpen(false);
+      }
     };
 
     const handleKeyDown = (event: KeyboardEvent) => {
@@ -281,6 +290,7 @@ export const DownloaderTab: React.FC<DownloaderTabProps> = ({
         setSourcesOpen(false);
         setResOpen(false);
         setTplOpen(false);
+        setBrowserOpen(false);
         setIsAddingTemplate(false);
       }
     };
@@ -291,7 +301,7 @@ export const DownloaderTab: React.FC<DownloaderTabProps> = ({
       document.removeEventListener("mousedown", handlePointerDown);
       document.removeEventListener("keydown", handleKeyDown);
     };
-  }, [sourcesOpen, resOpen, tplOpen]);
+  }, [sourcesOpen, resOpen, tplOpen, browserOpen]);
 
   // Listen to real-time download-progress events from Rust
   useEffect(() => {
@@ -919,34 +929,103 @@ export const DownloaderTab: React.FC<DownloaderTabProps> = ({
                 <Cookie className="h-3.5 w-3.5 text-[#6E4641]" />
                 <span>Browser cookies:</span>
               </div>
-              <select
-                value={cookieBrowser}
-                onChange={(e) =>
-                  setCookieBrowser(e.target.value as CookieBrowser)
-                }
-                className="rounded-md border border-[#8F8A7E] bg-[#C9C4B8] px-2.5 py-1 font-mono text-xs text-[#1F1D1A] outline-none focus:border-[#926761]"
-              >
-                {COOKIE_BROWSERS.map((b) => {
-                  const detectedNames = detectedBrowsers
-                    .map(
-                      (id) =>
-                        COOKIE_BROWSERS.find((item) => item.id === id)?.label ??
-                        id,
-                    )
-                    .join(", ");
-                  const label =
-                    b.id === "auto"
-                      ? `Auto (${detectedNames || "none"})`
-                      : b.id && detectedBrowsers.includes(b.id)
-                        ? `${b.label} (found)`
-                        : b.label;
-                  return (
-                    <option key={b.id || "none"} value={b.id}>
-                      {label}
-                    </option>
-                  );
-                })}
-              </select>
+              <div ref={browserMenuRef} className="relative">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setBrowserOpen((prev) => !prev);
+                    setSourcesOpen(false);
+                    setResOpen(false);
+                    setTplOpen(false);
+                  }}
+                  aria-expanded={browserOpen}
+                  aria-haspopup="listbox"
+                  className={`inline-flex cursor-pointer items-center gap-2 rounded-md border bg-[#C9C4B8] px-2.5 py-1 font-mono text-xs font-medium transition ${
+                    browserOpen
+                      ? "border-[#926761] text-[#6E4641] shadow-[0_0_12px_rgba(146,103,97,0.18)]"
+                      : "border-[#8F8A7E] text-[#1F1D1A] hover:border-[#926761]/80"
+                  }`}
+                >
+                  <span>
+                    {(() => {
+                      const current = COOKIE_BROWSERS.find(
+                        (b) => b.id === cookieBrowser,
+                      );
+                      if (cookieBrowser === "auto") {
+                        const names = detectedBrowsers
+                          .map(
+                            (id) =>
+                              COOKIE_BROWSERS.find((item) => item.id === id)
+                                ?.label ?? id,
+                          )
+                          .join(", ");
+                        return `Auto (${names || "none"})`;
+                      }
+                      return current?.label ?? "No browser";
+                    })()}
+                  </span>
+                  <ChevronDown
+                    className={`h-3.5 w-3.5 text-[#524D46] transition-transform duration-150 ${
+                      browserOpen ? "rotate-180 text-[#6E4641]" : ""
+                    }`}
+                  />
+                </button>
+
+                {browserOpen && (
+                  <div
+                    role="listbox"
+                    aria-label="Browser cookies source"
+                    className="absolute top-full left-0 z-30 mt-1.5 min-w-48 overflow-hidden rounded-xl border border-[#8F8A7E] bg-[#BCB7AB] p-1 shadow-[0_14px_34px_rgba(0,0,0,0.28)]"
+                  >
+                    {COOKIE_BROWSERS.map((b) => {
+                      const active = b.id === cookieBrowser;
+                      const found = Boolean(
+                        b.id && detectedBrowsers.includes(b.id),
+                      );
+                      const detectedNames = detectedBrowsers
+                        .map(
+                          (id) =>
+                            COOKIE_BROWSERS.find((item) => item.id === id)
+                              ?.label ?? id,
+                        )
+                        .join(", ");
+                      const label =
+                        b.id === "auto"
+                          ? `Auto (${detectedNames || "none"})`
+                          : b.label;
+                      return (
+                        <button
+                          key={b.id || "none"}
+                          type="button"
+                          role="option"
+                          aria-selected={active}
+                          onClick={() => {
+                            setCookieBrowser(b.id);
+                            setBrowserOpen(false);
+                          }}
+                          className={`flex w-full cursor-pointer items-center justify-between gap-3 rounded-lg px-2.5 py-1.5 text-left font-mono text-xs transition ${
+                            active
+                              ? "bg-[#926761]/20 font-semibold text-[#6E4641]"
+                              : "text-[#1F1D1A] hover:bg-[#C9C4B8] hover:text-[#6E4641]"
+                          }`}
+                        >
+                          <span className="truncate">{label}</span>
+                          <span className="flex shrink-0 items-center gap-1.5">
+                            {found && (
+                              <span className="rounded border border-[#926761]/40 bg-[#926761]/12 px-1 py-0.5 text-[9px] font-semibold uppercase text-[#6E4641]">
+                                found
+                              </span>
+                            )}
+                            {active && (
+                              <Check className="h-3.5 w-3.5 text-[#6E4641]" />
+                            )}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
 
               <button
                 type="button"
