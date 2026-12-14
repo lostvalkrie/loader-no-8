@@ -199,6 +199,8 @@ export const DownloaderTab: React.FC<DownloaderTabProps> = ({
   const lastFetchedUrlRef = useRef<string>("");
   const fetchSeqRef = useRef<number>(0);
   const activeJobIdRef = useRef<string | null>(null);
+  const picksSeqRef = useRef<number>(0);
+  const limitDebounceRef = useRef<number | null>(null);
   const sourcesMenuRef = useRef<HTMLDivElement | null>(null);
   const resMenuRef = useRef<HTMLDivElement | null>(null);
   const tplMenuRef = useRef<HTMLDivElement | null>(null);
@@ -232,6 +234,11 @@ export const DownloaderTab: React.FC<DownloaderTabProps> = ({
     detectCookieBrowsers()
       .then((list) => setDetectedBrowsers(list))
       .catch(() => {});
+    return () => {
+      if (limitDebounceRef.current !== null) {
+        window.clearTimeout(limitDebounceRef.current);
+      }
+    };
   }, []);
 
   useEffect(() => {
@@ -398,40 +405,72 @@ export const DownloaderTab: React.FC<DownloaderTabProps> = ({
     lastFetchedUrlRef.current = "";
   };
 
+  const loadYoutubePicks = async (
+    feed: YoutubeFeedId,
+    limit: number,
+    browser: CookieBrowser = cookieBrowser,
+    file: string | null = cookieFile,
+  ) => {
+    if (limitDebounceRef.current !== null) {
+      window.clearTimeout(limitDebounceRef.current);
+      limitDebounceRef.current = null;
+    }
+    if (!browser && !file) {
+      setPicksError("Select a signed-in browser or load a cookies.txt file.");
+      return;
+    }
+    const seq = ++picksSeqRef.current;
+    setIsFetchingPicks(true);
+    setPicksError(null);
+    setHasFetchedPicks(false);
+    try {
+      const items = await fetchYoutubePicks({
+        feed,
+        cookieBrowser: browser || null,
+        cookieFile: file || null,
+        limit,
+      });
+      if (picksSeqRef.current !== seq) return;
+      setYtPicks(items);
+      setHasFetchedPicks(true);
+    } catch (err) {
+      if (picksSeqRef.current !== seq) return;
+      setYtPicks([]);
+      setPicksError(typeof err === "string" ? err : String(err));
+    } finally {
+      if (picksSeqRef.current === seq) {
+        setIsFetchingPicks(false);
+      }
+    }
+  };
+
+  const handleLimitChange = (nextLimit: number) => {
+    const clamped = Math.min(15, Math.max(1, nextLimit));
+    setYtLimit(clamped);
+    if (limitDebounceRef.current !== null) {
+      window.clearTimeout(limitDebounceRef.current);
+    }
+    if (!ytPanelOpen || (!cookieBrowser && !cookieFile)) {
+      return;
+    }
+    limitDebounceRef.current = window.setTimeout(() => {
+      limitDebounceRef.current = null;
+      loadYoutubePicks(ytFeed, clamped);
+    }, 350);
+  };
+
   const handlePickCookiesFile = async () => {
     try {
       const picked = await pickCookiesFile();
       if (picked) {
         setCookieFile(picked);
         setPicksError(null);
+        if (ytPanelOpen) {
+          loadYoutubePicks(ytFeed, ytLimit, cookieBrowser, picked);
+        }
       }
     } catch (err) {
       setPicksError(typeof err === "string" ? err : String(err));
-    }
-  };
-
-  const handleFetchYoutubePicks = async () => {
-    if (!cookieBrowser && !cookieFile) {
-      setPicksError("Select a signed-in browser or load a cookies.txt file.");
-      return;
-    }
-    setIsFetchingPicks(true);
-    setPicksError(null);
-    setHasFetchedPicks(false);
-    try {
-      const items = await fetchYoutubePicks({
-        feed: ytFeed,
-        cookieBrowser: cookieBrowser || null,
-        cookieFile: cookieFile || null,
-        limit: ytLimit,
-      });
-      setYtPicks(items);
-      setHasFetchedPicks(true);
-    } catch (err) {
-      setYtPicks([]);
-      setPicksError(typeof err === "string" ? err : String(err));
-    } finally {
-      setIsFetchingPicks(false);
     }
   };
 
@@ -745,10 +784,20 @@ export const DownloaderTab: React.FC<DownloaderTabProps> = ({
           <button
             type="button"
             onClick={() => {
-              setYtPanelOpen((prev) => !prev);
+              const nextOpen = !ytPanelOpen;
+              setYtPanelOpen(nextOpen);
               setSourcesOpen(false);
               setResOpen(false);
               setTplOpen(false);
+              if (
+                nextOpen &&
+                !hasFetchedPicks &&
+                ytPicks.length === 0 &&
+                !isFetchingPicks &&
+                (cookieBrowser || cookieFile)
+              ) {
+                loadYoutubePicks(ytFeed, ytLimit);
+              }
             }}
             aria-expanded={ytPanelOpen}
             className={`inline-flex cursor-pointer items-center gap-1.5 rounded-lg border px-3 py-2.5 text-xs font-semibold transition ${
@@ -855,8 +904,7 @@ export const DownloaderTab: React.FC<DownloaderTabProps> = ({
                       type="button"
                       onClick={() => {
                         setYtFeed(feed.id);
-                        setHasFetchedPicks(false);
-                        setPicksError(null);
+                        loadYoutubePicks(feed.id, ytLimit);
                       }}
                       className={`inline-flex cursor-pointer items-center gap-1.5 rounded-md border px-2.5 py-1 text-xs font-semibold transition ${
                         active
@@ -880,7 +928,7 @@ export const DownloaderTab: React.FC<DownloaderTabProps> = ({
                 >
                   <button
                     type="button"
-                    onClick={() => setYtLimit((v) => Math.max(1, v - 1))}
+                    onClick={() => handleLimitChange(ytLimit - 1)}
                     disabled={ytLimit <= 1}
                     className="cursor-pointer rounded p-0.5 text-[#524D46] transition hover:text-[#1F1D1A] disabled:cursor-not-allowed disabled:opacity-40"
                   >
@@ -892,12 +940,12 @@ export const DownloaderTab: React.FC<DownloaderTabProps> = ({
                     max={15}
                     step={1}
                     value={ytLimit}
-                    onChange={(e) => setYtLimit(Number(e.target.value))}
+                    onChange={(e) => handleLimitChange(Number(e.target.value))}
                     className="h-1.5 w-20 cursor-pointer"
                   />
                   <button
                     type="button"
-                    onClick={() => setYtLimit((v) => Math.min(15, v + 1))}
+                    onClick={() => handleLimitChange(ytLimit + 1)}
                     disabled={ytLimit >= 15}
                     className="cursor-pointer rounded p-0.5 text-[#524D46] transition hover:text-[#1F1D1A] disabled:cursor-not-allowed disabled:opacity-40"
                   >
@@ -910,16 +958,15 @@ export const DownloaderTab: React.FC<DownloaderTabProps> = ({
 
                 <button
                   type="button"
-                  onClick={handleFetchYoutubePicks}
+                  onClick={() => loadYoutubePicks(ytFeed, ytLimit)}
                   disabled={isFetchingPicks}
-                  className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg bg-[#926761] px-3 py-1.5 text-xs font-bold text-[#F7F4EE] transition hover:bg-[#7D5651] disabled:cursor-not-allowed disabled:opacity-50"
+                  title="Reload current feed"
+                  className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-[#8F8A7E] bg-[#C9C4B8] px-2.5 py-1.5 text-xs font-semibold text-[#1F1D1A] transition hover:border-[#926761] hover:text-[#6E4641] disabled:cursor-not-allowed disabled:opacity-50"
                 >
-                  {isFetchingPicks ? (
-                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                  ) : (
-                    <RefreshCw className="h-3.5 w-3.5" />
-                  )}
-                  <span>{isFetchingPicks ? "Loading..." : "Load Feed"}</span>
+                  <RefreshCw
+                    className={`h-3.5 w-3.5 text-[#6E4641] ${isFetchingPicks ? "animate-spin" : ""}`}
+                  />
+                  <span>{isFetchingPicks ? "Loading..." : "Refresh"}</span>
                 </button>
               </div>
             </div>
@@ -1002,6 +1049,9 @@ export const DownloaderTab: React.FC<DownloaderTabProps> = ({
                           onClick={() => {
                             setCookieBrowser(b.id);
                             setBrowserOpen(false);
+                            if (ytPanelOpen && (b.id || cookieFile)) {
+                              loadYoutubePicks(ytFeed, ytLimit, b.id, cookieFile);
+                            }
                           }}
                           className={`flex w-full cursor-pointer items-center justify-between gap-3 rounded-lg px-2.5 py-1.5 text-left font-mono text-xs transition ${
                             active
@@ -1039,7 +1089,7 @@ export const DownloaderTab: React.FC<DownloaderTabProps> = ({
               {cookieFile && (
                 <button
                   type="button"
-                  onClick={() => setCookieFile(null)}
+                  onClick={() => { setCookieFile(null); if (ytPanelOpen && cookieBrowser) loadYoutubePicks(ytFeed, ytLimit, cookieBrowser, null); }}
                   title="Clear cookies.txt"
                   className="cursor-pointer rounded p-1 text-[#524D46] transition hover:bg-[#C9C4B8] hover:text-rose-900"
                 >
@@ -1073,7 +1123,7 @@ export const DownloaderTab: React.FC<DownloaderTabProps> = ({
               )}
 
             {ytPicks.length > 0 && (
-              <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+              <div className={`grid grid-cols-1 gap-2 transition-opacity sm:grid-cols-2 ${isFetchingPicks ? "pointer-events-none opacity-50" : ""}`}>
                 {ytPicks.map((item) => (
                   <button
                     key={item.id}
