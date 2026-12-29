@@ -187,6 +187,7 @@ export const DownloaderTab: React.FC<DownloaderTabProps> = ({
   const [ytLimit, setYtLimit] = useState<number>(5);
   const [detectedBrowsers, setDetectedBrowsers] = useState<string[]>([]);
   const [ytPicks, setYtPicks] = useState<YoutubePickItem[]>([]);
+  const [selectedYtPicks, setSelectedYtPicks] = useState<YoutubePickItem[]>([]);
   const [hasFetchedPicks, setHasFetchedPicks] = useState(false);
   const [isFetchingPicks, setIsFetchingPicks] = useState(false);
   const [picksError, setPicksError] = useState<string | null>(null);
@@ -199,6 +200,8 @@ export const DownloaderTab: React.FC<DownloaderTabProps> = ({
   const lastFetchedUrlRef = useRef<string>("");
   const fetchSeqRef = useRef<number>(0);
   const activeJobIdRef = useRef<string | null>(null);
+  const batchInfoRef = useRef<{ index: number; total: number; title: string } | null>(null);
+  const cancelRequestedRef = useRef(false);
   const picksSeqRef = useRef<number>(0);
   const limitDebounceRef = useRef<number | null>(null);
   const sourcesMenuRef = useRef<HTMLDivElement | null>(null);
@@ -206,7 +209,11 @@ export const DownloaderTab: React.FC<DownloaderTabProps> = ({
   const tplMenuRef = useRef<HTMLDivElement | null>(null);
   const browserMenuRef = useRef<HTMLDivElement | null>(null);
 
-  const isImagePin = metadata?.durationFormatted === "IMAGE";
+  const isBatchMode = selectedYtPicks.length > 0;
+  const isImagePin = !isBatchMode && metadata?.durationFormatted === "IMAGE";
+  const selectedYtIds = new Set(selectedYtPicks.map((item) => item.id));
+  const allCurrentPicksSelected =
+    ytPicks.length > 0 && ytPicks.every((item) => selectedYtIds.has(item.id));
 
   useEffect(() => {
     onDownloadingChange(isDownloading);
@@ -320,6 +327,18 @@ export const DownloaderTab: React.FC<DownloaderTabProps> = ({
           activeJobIdRef.current &&
           payload.jobId !== activeJobIdRef.current
         ) {
+          return;
+        }
+        const batch = batchInfoRef.current;
+        if (batch) {
+          setProgress({
+            ...payload,
+            overallPercent:
+              ((batch.index + Math.min(100, Math.max(0, payload.overallPercent)) / 100) /
+                batch.total) *
+              100,
+            message: `[${batch.index + 1}/${batch.total}] ${batch.title} — ${payload.message}`,
+          });
           return;
         }
         setProgress(payload);
@@ -474,7 +493,34 @@ export const DownloaderTab: React.FC<DownloaderTabProps> = ({
     }
   };
 
+  const toggleYtPick = (item: YoutubePickItem) => {
+    setSelectedYtPicks((prev) =>
+      prev.some((p) => p.id === item.id)
+        ? prev.filter((p) => p.id !== item.id)
+        : [...prev, item],
+    );
+  };
+
+  const toggleSelectAllCurrentPicks = () => {
+    if (ytPicks.length === 0) return;
+    setSelectedYtPicks((prev) => {
+      const prevIds = new Set(prev.map((item) => item.id));
+      if (ytPicks.every((item) => prevIds.has(item.id))) {
+        const currentIds = new Set(ytPicks.map((item) => item.id));
+        return prev.filter((item) => !currentIds.has(item.id));
+      }
+      const next = [...prev];
+      for (const item of ytPicks) {
+        if (!prevIds.has(item.id)) {
+          next.push(item);
+        }
+      }
+      return next;
+    });
+  };
+
   const handleSelectYtPick = (item: YoutubePickItem) => {
+    setSelectedYtPicks([]);
     setUrl(item.url);
     setYtPanelOpen(false);
     triggerMetadataFetch(item.url, true);
@@ -580,7 +626,124 @@ export const DownloaderTab: React.FC<DownloaderTabProps> = ({
     );
   };
 
+  const handleDownloadSelectedYtPicks = async () => {
+    if (selectedYtPicks.length === 0) return;
+    if (orderedActiveFormats.length === 0) {
+      setDownloadError("Toggle ON at least one target format pill.");
+      return;
+    }
+
+    const queue = [...selectedYtPicks];
+    const dispatchFormats = orderedActiveFormats;
+    const firstFormatId = dispatchFormats[0];
+    const firstFormatLabel = getFormatLabel(firstFormatId);
+    const errors: string[] = [];
+    const succeededIds = new Set<string>();
+    let wasCancelled = false;
+
+    cancelRequestedRef.current = false;
+    setDownloadError(null);
+    setIsDownloading(true);
+
+    try {
+      for (let i = 0; i < queue.length; i++) {
+        if (cancelRequestedRef.current) {
+          wasCancelled = true;
+          break;
+        }
+        const item = queue[i];
+        const jobId = crypto.randomUUID();
+        activeJobIdRef.current = jobId;
+        batchInfoRef.current = { index: i, total: queue.length, title: item.title };
+        setProgress({
+          jobId,
+          formatId: firstFormatId,
+          formatLabel: firstFormatLabel,
+          formatIndex: 1,
+          totalFormats: dispatchFormats.length,
+          percent: 0,
+          overallPercent: (i / queue.length) * 100,
+          speed: "--",
+          eta: "--:--",
+          downloadedBytes: null,
+          totalBytes: null,
+          status: "starting",
+          message: `[${i + 1}/${queue.length}] ${item.title} — Starting...`,
+          outputPath: null,
+        });
+
+        try {
+          const res = await startDownload({
+            jobId,
+            url: item.url,
+            title: item.title || null,
+            resolution: selectedResolution,
+            formats: dispatchFormats,
+            outputDir,
+            durationSecs: null,
+            uploader: item.channel ?? null,
+            isLosslessAudio: false,
+            cookieBrowser: cookieBrowser || null,
+            cookieFile: cookieFile || null,
+          });
+
+          if (res.savedFiles.length > 0) {
+            setCompletedFiles((prev) => [...res.savedFiles, ...prev]);
+            recordSavedFilesStats(res.savedFiles, "download");
+          }
+          if (res.cancelled || cancelRequestedRef.current) {
+            wasCancelled = true;
+            break;
+          }
+          if (res.errors.length > 0) {
+            errors.push(`${item.title}: ${res.errors.join(" | ")}`);
+          } else {
+            succeededIds.add(item.id);
+          }
+        } catch (err) {
+          if (cancelRequestedRef.current) {
+            wasCancelled = true;
+            break;
+          }
+          errors.push(`${item.title}: ${typeof err === "string" ? err : String(err)}`);
+        }
+      }
+
+      if (succeededIds.size > 0) {
+        setSelectedYtPicks((prev) => prev.filter((item) => !succeededIds.has(item.id)));
+      }
+      if (errors.length > 0) {
+        setDownloadError(errors.join(" | "));
+      }
+      if (!wasCancelled) {
+        setProgress((prev) =>
+          prev
+            ? {
+                ...prev,
+                overallPercent: 100,
+                status: "completed",
+                message:
+                  errors.length > 0
+                    ? `Finished ${succeededIds.size}/${queue.length} videos (${errors.length} failed)`
+                    : `Downloaded ${succeededIds.size}/${queue.length} videos`,
+              }
+            : prev,
+        );
+      }
+    } finally {
+      batchInfoRef.current = null;
+      activeJobIdRef.current = null;
+      cancelRequestedRef.current = false;
+      setIsDownloading(false);
+    }
+  };
+
   const handleStartDownload = async () => {
+    if (isBatchMode) {
+      await handleDownloadSelectedYtPicks();
+      return;
+    }
+
     const trimmed = url.trim();
     if (!isValidMediaUrl(trimmed)) {
       setDownloadError("Please paste a valid media URL before downloading.");
@@ -598,6 +761,8 @@ export const DownloaderTab: React.FC<DownloaderTabProps> = ({
 
     const jobId = crypto.randomUUID();
     activeJobIdRef.current = jobId;
+    batchInfoRef.current = null;
+    cancelRequestedRef.current = false;
     setDownloadError(null);
     setIsDownloading(true);
     setProgress({
@@ -650,6 +815,7 @@ export const DownloaderTab: React.FC<DownloaderTabProps> = ({
   };
 
   const handleCancelDownload = async () => {
+    cancelRequestedRef.current = true;
     try {
       await cancelDownload();
     } catch {
@@ -808,6 +974,11 @@ export const DownloaderTab: React.FC<DownloaderTabProps> = ({
           >
             <Tv className="h-4 w-4 text-[#6E4641]" />
             <span>YT Account</span>
+            {selectedYtPicks.length > 0 && (
+              <span className="rounded-full bg-[#926761] px-1.5 py-0.5 font-mono text-[10px] font-bold leading-none text-[#F7F4EE]">
+                {selectedYtPicks.length}
+              </span>
+            )}
             <ChevronDown
               className={`h-3.5 w-3.5 text-[#524D46] transition-transform duration-150 ${
                 ytPanelOpen ? "rotate-180 text-[#6E4641]" : ""
@@ -1122,46 +1293,135 @@ export const DownloaderTab: React.FC<DownloaderTabProps> = ({
                 </div>
               )}
 
+            {(ytPicks.length > 0 || selectedYtPicks.length > 0) && (
+              <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[#8F8A7E] pt-2.5 text-xs">
+                <div className="flex flex-wrap items-center gap-2">
+                  {ytPicks.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={toggleSelectAllCurrentPicks}
+                      className="cursor-pointer rounded-md border border-[#8F8A7E] bg-[#C9C4B8] px-2.5 py-1 text-[11px] font-semibold text-[#1F1D1A] transition hover:border-[#926761] hover:text-[#6E4641]"
+                    >
+                      {allCurrentPicksSelected ? "Deselect all" : "Select all"}
+                    </button>
+                  )}
+                  {selectedYtPicks.length > 0 && (
+                    <>
+                      <span className="rounded-full border border-[#926761]/40 bg-[#926761]/12 px-2 py-0.5 font-mono text-[11px] font-semibold text-[#6E4641]">
+                        {selectedYtPicks.length} selected
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setSelectedYtPicks([])}
+                        className="cursor-pointer rounded-md border border-[#8F8A7E] bg-[#C9C4B8] px-2 py-1 text-[11px] font-medium text-[#524D46] transition hover:border-rose-500/50 hover:text-rose-900"
+                      >
+                        Clear
+                      </button>
+                    </>
+                  )}
+                </div>
+
+                {selectedYtPicks.length > 0 &&
+                  (isDownloading ? (
+                    <button
+                      type="button"
+                      onClick={handleCancelDownload}
+                      className="inline-flex cursor-pointer items-center gap-1.5 rounded-md border border-rose-700/50 bg-rose-500/20 px-3 py-1 text-[11px] font-bold text-rose-900 transition hover:bg-rose-500/25"
+                    >
+                      <Square className="h-3 w-3 fill-current" />
+                      <span>Cancel</span>
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={handleDownloadSelectedYtPicks}
+                      disabled={orderedActiveFormats.length === 0}
+                      className="inline-flex cursor-pointer items-center gap-1.5 rounded-md bg-[#926761] px-3 py-1 text-[11px] font-bold text-[#F7F4EE] transition hover:bg-[#7D5651] disabled:cursor-not-allowed disabled:opacity-40"
+                    >
+                      <Download className="h-3.5 w-3.5" />
+                      <span>
+                        Download {selectedYtPicks.length}
+                      </span>
+                    </button>
+                  ))}
+              </div>
+            )}
+
             {ytPicks.length > 0 && (
               <div className={`grid grid-cols-1 gap-2 transition-opacity sm:grid-cols-2 ${isFetchingPicks ? "pointer-events-none opacity-50" : ""}`}>
-                {ytPicks.map((item) => (
-                  <button
-                    key={item.id}
-                    type="button"
-                    onClick={() => handleSelectYtPick(item)}
-                    className="flex cursor-pointer items-center gap-2.5 rounded-lg border border-[#8F8A7E] bg-[#BCB7AB] p-2 text-left transition hover:border-[#926761] hover:bg-[#C9C4B8]"
-                  >
-                    <div className="relative aspect-video w-24 shrink-0 overflow-hidden rounded border border-[#8F8A7E] bg-[#AEA99D]">
-                      {item.thumbnail ? (
-                        <img
-                          src={item.thumbnail}
-                          alt={item.title}
-                          className="h-full w-full object-cover"
-                          referrerPolicy="no-referrer"
-                        />
-                      ) : (
-                        <div className="flex h-full w-full items-center justify-center text-[#524D46]">
-                          <Film className="h-4 w-4 opacity-50" />
-                        </div>
-                      )}
-                      {item.durationFormatted && (
-                        <span className="absolute right-1 bottom-1 rounded bg-[#1F1D1A]/85 px-1 py-0.5 font-mono text-[10px] font-semibold text-[#F7F4EE]">
-                          {item.durationFormatted}
-                        </span>
-                      )}
-                    </div>
-                    <div className="min-w-0 flex-1">
-                      <div className="line-clamp-2 text-xs font-semibold leading-snug text-[#1F1D1A]">
-                        {item.title}
+                {ytPicks.map((item) => {
+                  const selected = selectedYtIds.has(item.id);
+                  return (
+                    <div
+                      key={item.id}
+                      role="checkbox"
+                      aria-checked={selected}
+                      tabIndex={0}
+                      onClick={() => toggleYtPick(item)}
+                      onKeyDown={(e) => {
+                        if (e.key === " " || e.key === "Enter") {
+                          e.preventDefault();
+                          toggleYtPick(item);
+                        }
+                      }}
+                      className={`group flex cursor-pointer items-center gap-2.5 rounded-lg border p-2 text-left transition ${
+                        selected
+                          ? "kaiju-pill-active"
+                          : "border-[#8F8A7E] bg-[#BCB7AB] hover:border-[#926761] hover:bg-[#C9C4B8]"
+                      }`}
+                    >
+                      <span
+                        className={`flex h-4 w-4 shrink-0 items-center justify-center rounded border transition ${
+                          selected
+                            ? "border-[#926761] bg-[#926761] text-[#F7F4EE]"
+                            : "border-[#8F8A7E] bg-[#C9C4B8] group-hover:border-[#926761]/60"
+                        }`}
+                      >
+                        {selected && <Check className="h-3 w-3 stroke-3" />}
+                      </span>
+                      <div className="relative aspect-video w-24 shrink-0 overflow-hidden rounded border border-[#8F8A7E] bg-[#AEA99D]">
+                        {item.thumbnail ? (
+                          <img
+                            src={item.thumbnail}
+                            alt={item.title}
+                            className="h-full w-full object-cover"
+                            referrerPolicy="no-referrer"
+                          />
+                        ) : (
+                          <div className="flex h-full w-full items-center justify-center text-[#524D46]">
+                            <Film className="h-4 w-4 opacity-50" />
+                          </div>
+                        )}
+                        {item.durationFormatted && (
+                          <span className="absolute right-1 bottom-1 rounded bg-[#1F1D1A]/85 px-1 py-0.5 font-mono text-[10px] font-semibold text-[#F7F4EE]">
+                            {item.durationFormatted}
+                          </span>
+                        )}
                       </div>
-                      {item.channel && (
-                        <div className="mt-1 truncate text-[11px] text-[#524D46]">
-                          {item.channel}
+                      <div className="min-w-0 flex-1">
+                        <div className="line-clamp-2 text-xs font-semibold leading-snug text-[#1F1D1A]">
+                          {item.title}
                         </div>
-                      )}
+                        {item.channel && (
+                          <div className="mt-1 truncate text-[11px] text-[#524D46]">
+                            {item.channel}
+                          </div>
+                        )}
+                      </div>
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          handleSelectYtPick(item);
+                        }}
+                        title="Load single video in URL box"
+                        className="shrink-0 cursor-pointer rounded p-1.5 text-[#524D46] transition hover:bg-[#AEA99D]/80 hover:text-[#6E4641]"
+                      >
+                        <Search className="h-3.5 w-3.5" />
+                      </button>
                     </div>
-                  </button>
-                ))}
+                  );
+                })}
               </div>
             )}
           </div>
@@ -1536,7 +1796,7 @@ export const DownloaderTab: React.FC<DownloaderTabProps> = ({
               )}
             </div>
 
-            {!metadata && (
+            {(!metadata || isBatchMode) && (
               <div
                 ref={resMenuRef}
                 className="relative mr-1 flex items-center gap-1.5"
@@ -1661,10 +1921,26 @@ export const DownloaderTab: React.FC<DownloaderTabProps> = ({
             ) : (
               <div className="space-y-1">
                 <span>
-                  Queued formats:{" "}
-                  <span className="font-mono font-semibold text-[#6E4641]">
-                    {joinFormatLabels(orderedActiveFormats)}
-                  </span>
+                  {isBatchMode ? (
+                    <>
+                      Queued:{" "}
+                      <span className="font-mono font-semibold text-[#6E4641]">
+                        {selectedYtPicks.length} YT{" "}
+                        {selectedYtPicks.length === 1 ? "video" : "videos"}
+                      </span>{" "}
+                      ·{" "}
+                      <span className="font-mono font-semibold text-[#6E4641]">
+                        {joinFormatLabels(orderedActiveFormats)}
+                      </span>
+                    </>
+                  ) : (
+                    <>
+                      Queued formats:{" "}
+                      <span className="font-mono font-semibold text-[#6E4641]">
+                        {joinFormatLabels(orderedActiveFormats)}
+                      </span>
+                    </>
+                  )}
                 </span>
                 {!isImagePin &&
                   selectedFormats.includes("flac") &&
@@ -1693,16 +1969,18 @@ export const DownloaderTab: React.FC<DownloaderTabProps> = ({
               <button
                 type="button"
                 onClick={handleStartDownload}
-                disabled={!url.trim() || orderedActiveFormats.length === 0}
+                disabled={(!isBatchMode && !url.trim()) || orderedActiveFormats.length === 0}
                 className="inline-flex cursor-pointer items-center gap-2 rounded-lg bg-[#926761] px-5 py-2.5 text-xs font-extrabold uppercase tracking-wider text-[#F7F4EE] shadow-[0_0_20px_rgba(146,103,97,0.3)] transition hover:bg-[#7D5651] disabled:cursor-not-allowed disabled:opacity-40 disabled:shadow-none"
               >
                 <Download className="h-4 w-4 stroke-[2.5]" />
                 <span>
-                  {orderedActiveFormats.length > 1
-                    ? `Download ${orderedActiveFormats.length} Formats`
-                    : orderedActiveFormats.length === 1
-                      ? `Download ${getFormatLabel(orderedActiveFormats[0])}`
-                      : "Download"}
+                  {isBatchMode
+                    ? `Download ${selectedYtPicks.length} ${selectedYtPicks.length === 1 ? "Video" : "Videos"}`
+                    : orderedActiveFormats.length > 1
+                      ? `Download ${orderedActiveFormats.length} Formats`
+                      : orderedActiveFormats.length === 1
+                        ? `Download ${getFormatLabel(orderedActiveFormats[0])}`
+                        : "Download"}
                 </span>
               </button>
             )}
